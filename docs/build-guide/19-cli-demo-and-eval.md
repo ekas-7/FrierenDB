@@ -1,6 +1,6 @@
 # Step 19 - CLI, Demo Data and Evaluation
 
-Packages: `dev.frierendb.agent.cli` (`Main`, `Repl`, `ResultPrinter`), `demo` (`DemoData`), `eval` (`EvalCase`, `EvalRunner`, `EvalReport`). Resources: `demo/university.sql`, `eval/university-questions.json`.
+Packages: `dev.frierendb.agent.cli` (`Main`, `Repl`, `ResultPrinter`), `demo` (`DemoData`), `eval` (`EvalCase`, `EvalRunner`, `EvalReport`, `EvalVariants`, `ResultComparator`, `AnswerChecker`). Resources: `demo/university.sql`, `eval/university-questions.json`.
 
 ## Goal
 
@@ -57,25 +57,33 @@ The data was designed so every evaluation question has an unambiguous answer (fo
 
 `eval/university-questions.json`: a list of `{ "question": "...", "goldSql": "..." }` (12 entries). The gold SQL is the definition of "correct".
 
-### `EvalRunner(AnalystAgent, Database).run(List<EvalCase>)`
+### `EvalRunner(AnalystAgent, Database, List<Variant>).run(List<EvalCase>)`
 
 For each case:
 
-1. Run `goldSql` with `QueryOptions.unlimited()`. If it fails, the case fails with "reference query is broken".
-2. `agent.ask(question)`. If the status is not `ANSWERED`, fail with the status and text.
-3. Take the **last** entry of `run.successfulQueries()`; none means "answered without running a successful query" (fail).
-4. Run that SQL unlimited and normalise both results:
-   - every value → text; `INT` and `DOUBLE` both become a number with 4 decimals (so `10` equals `10.0`);
-   - NULL → `NULL`;
-   - rows are **sorted** unless the gold SQL contains `ORDER BY` (then row order must match).
-5. Pass if the normalised results are equal; otherwise report expected vs actual and the agent's SQL.
+1. Run `goldSql` on the visible database and on every hidden variant. If it fails, the case fails with "reference query is broken".
+2. `agent.ask(question)` on the visible database. If the status is not `ANSWERED`, fail with the status and text.
+3. Take every entry of `run.successfulQueries()`; none means "answered without running a successful query" (fail). All of them are tried, because a sanity check after the right query is not a mistake.
+4. A query passes if it returns the reference result on the visible database **and** on every variant (`ResultComparator`):
+   - columns may be in any order, and up to 3 extra columns are allowed, but one choice of columns must work on all databases;
+   - `INT` and `DOUBLE` compare by value to 4 decimals (so `10` equals `10.0`); SQL NULL differs from the text `NULL`;
+   - rows must match including duplicates; their order matters only if the reference has `ORDER BY`.
+5. The final text must state every value of the visible reference result (`AnswerChecker`). Numbers may be rounded to the decimals shown; quoted SQL is ignored.
+
+### Hidden variants
+
+`EvalVariants` builds two altered copies of the demo data from `eval/variants/*.sql`. `grown` adds rows that separate a correct query from one that fits by luck (a GPA of 3.87, a `Fall 2024` term, an `Intro to Genetics` course). `reshaped` deletes and changes rows. The agent never sees either.
+
+Rules for a fair variant: keep the names and ids of existing rows, so a query that uses an id the agent looked up still works, and avoid ties, duplicate names and repeat enrollments, where two sensible queries would disagree.
 
 `EvalReport.summary()` prints `PASS`/`FAIL` per question and a final `N/12 correct` line.
 
 ### What this does and does not prove
 
-- It measures whether the agent's **query** returns the right values, not the quality of the final prose.
-- The tests validate the *harness* with scripted models: a model that replays the gold SQL scores 12/12; a model that always runs a wrong query or never queries scores 0. **They say nothing about a real LLM.** To measure one, run `--eval` with a configured model and record the model name, date and score.
+- It rejects hardcoded results and lucky filters: 13 such queries, all right on the visible data, are regression tests. So are 7 correct queries written differently from the reference.
+- A query built from a hand-copied list of ids fails, even though its answer is right on the visible data. This is deliberate: the query does not answer the question in general.
+- The answer check looks for the right values. It does not detect an extra wrong claim next to them.
+- The tests validate the *harness* with scripted models. **They say nothing about a real LLM.** To measure one, run `--eval` with a configured model and record the model name, date and score.
 
 ## Build it
 
@@ -95,7 +103,7 @@ For each case:
 
 ## Tests to write
 
-`ReplTest` (7): aligned table output; human SQL may write and reports affected rows; errors are reported and the session continues; `\tables`; `ask` without a model explains configuration; `ask` shows the trace and answer; `\q` stops reading. `DemoDataTest` (1): seeds once and survives reopen. `EvalRunnerTest` (8): gold queries run and return rows; known facts about the data (20 students, 2 without GPA, most-enrolled course, top GPA); perfect model scores 100%; a wrong guesser scores 0; answering without querying fails; row order matters only when the gold query orders; numeric types compare by value; a broken gold query is reported, not thrown.
+`ReplTest` (7): aligned table output; human SQL may write and reports affected rows; errors are reported and the session continues; `\tables`; `ask` without a model explains configuration; `ask` shows the trace and answer; `\q` stops reading. `DemoDataTest` (1): seeds once and survives reopen. `EvalRunnerTest` (32): gold queries run; known facts; a perfect model scores 100%; a wrong guesser scores 0; every reference answer changes on some variant; shortcuts are rejected and equivalent queries accepted; a wrong final answer fails; a broken gold query is reported, not thrown. `AnswerCheckerTest` (16): exact integers, rounded decimals, whole-word names, number words, SQL ignored.
 
 ## Checkpoint
 

@@ -4,7 +4,7 @@
 
 An embedded relational database engine written from scratch in Java 21, with a natural-language analyst on top: ask a question in English, and an agent inspects the schema, writes read-only SQL, runs it through bounded tools, and explains the result.
 
-> **Status: working prototype.** Storage, catalog, B+ tree indexes, a write-ahead log with transactions and crash recovery, the SQL engine and the agent are implemented and tested (321 tests). The agent has been tested against scripted models and a local HTTP server only; it has not been run against a live LLM, so no accuracy figure is claimed. No performance benchmarks have been run, so none are claimed. See [Status](#status) and the limits listed there.
+> **Status: working prototype.** Storage, catalog, B+ tree indexes, a write-ahead log with transactions and crash recovery, the SQL engine and the agent are implemented and tested (361 tests). The agent has been tested against scripted models and a local HTTP server only; it has not been run against a live LLM, so no accuracy figure is claimed. No performance benchmarks have been run, so none are claimed. See [Status](#status) and the limits listed there.
 
 ## Status
 
@@ -63,7 +63,7 @@ export FRIEREN_LLM_API_KEY=<key>                    # omit for local servers
 export FRIEREN_LLM_BASE_URL=http://localhost:11434/v1   # default: https://api.openai.com/v1
 ```
 
-`--eval` runs the 12 bundled questions against the configured model and reports execution accuracy (the agent's final query must return the same values as a reference query).
+`--eval` runs the 12 bundled questions against the configured model and reports execution accuracy. A query must return the reference result on the visible data and on two hidden variants of it, and the final answer must state the values, so hardcoded or lucky queries fail. No model acts as judge.
 
 ## How the agent is kept safe
 

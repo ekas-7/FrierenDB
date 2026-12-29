@@ -51,12 +51,16 @@ Tools: `list_tables`, `describe_table`, `run_query`, `explain_query` (nested cla
 | `DemoData` | `seedIfEmpty(Database)` loads `/demo/university.sql` when no tables exist |
 | `EvalCase` (record) | `(question, goldSql)` |
 | `EvalRunner` | `loadCases(InputStream)`, `run(List<EvalCase>)` → `EvalReport` |
+| `EvalVariants` | `open()` builds the hidden databases in a temporary directory; `all()`; `close()` deletes them |
+| `ResultComparator` | Matches a result to the reference, allowing reordered and a few extra columns |
+| `AnswerChecker` | `missingValue(answer, expected)`: first reference value the final text does not state |
 | `EvalReport` | `results()`, `passed()`, `total()`, `summary()` |
 
 ## Resources
 
 - `src/main/resources/demo/university.sql`: the sample dataset.
 - `src/main/resources/eval/university-questions.json`: 12 `{question, goldSql}` entries.
+- `src/main/resources/eval/variants/*.sql`: changes that turn the sample dataset into the hidden variants.
 
 ## Test support (in `src/test`)
 

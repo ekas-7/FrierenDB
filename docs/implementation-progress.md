@@ -32,7 +32,7 @@ Engine and agent exist end to end, with B+ tree indexes and a write-ahead log wi
 | 11 | Write-ahead log, transactional buffer pool, recovery | `WalTest` (9), `BufferPoolTransactionTest` (12), `RecoveryTest` (11, incl. the log cut at every record boundary), `PageFile`/`HeapFile` additions |
 | 12 | `BEGIN`/`COMMIT`/`ROLLBACK`, atomic statements, recovery on open | `SqlTransactionTest` (17), `CrashRecoveryTest` (8: directory copies of a live database, log cuts, random workloads vs an oracle), parser tests; behaviour checked through the CLI |
 
-Full reactor: 266 engine tests and 55 agent tests, all passing (`mvn clean test`, JDK 21). Several tests were checked by mutation: breaking the write-ahead logging, rollback's log undo, recovery's undo or redo, recovery at open, the post-rollback catalog reload, or the child-selection rule makes the named tests fail.
+Full reactor: 266 engine tests and 95 agent tests, all passing (`mvn clean test`, JDK 21). Several tests were checked by mutation: breaking the write-ahead logging, rollback's log undo, recovery's undo or redo, recovery at open, the post-rollback catalog reload, or the child-selection rule makes the named tests fail.
 
 ## Known issues and limitations
 
@@ -42,7 +42,7 @@ Full reactor: 266 engine tests and 55 agent tests, all passing (`mvn clean test`
 - Records are limited to 4088 bytes (no overflow pages).
 - `VARCHAR(n)` length is parsed but not enforced. No `PRIMARY KEY` or `UNIQUE` constraints.
 - SQL gaps: subqueries, CTEs, `UNION`, `CASE`, `OFFSET`, window functions, comma joins.
-- The agent has never been run against a live LLM. The evaluation harness is validated only with scripted models (a model that replays the reference SQL scores 12/12; wrong or non-querying models score 0). Real accuracy is unknown.
+- The agent has never been run against a live LLM. The evaluation harness is validated only with scripted models (a model that replays the reference SQL scores 12/12; hardcoded, lucky, wrong or non-querying models score 0). Real accuracy is unknown.
 - Only OpenAI-compatible chat-completions endpoints are supported.
 - The evaluation set is 12 questions on one small hand-written dataset; it is a smoke test, not a benchmark.
 - Maven defaults to JDK 26 on this machine, so builds must set `JAVA_HOME` to JDK 21 (the enforcer fails fast otherwise).

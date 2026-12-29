@@ -60,6 +60,7 @@ Ask first: *does this widen what a compromised model can do?* If it can write, c
 
 1. Append `{question, goldSql}` to `eval/university-questions.json`.
 2. Make the question unambiguous: avoid ties in "top N", state how to treat NULLs.
+   Then make sure a variant in `eval/variants/` changes its answer (a test checks this), and add at least one shortcut query that fits the visible data to `shortcutsThatFitTheVisibleDataAreRejected`.
 3. `EvalRunnerTest.everyReferenceQueryRunsAndReturnsRows` verifies the gold SQL runs; add a "known facts" assertion for new data.
 
 ## Add or change demo data
