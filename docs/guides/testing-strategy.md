@@ -10,7 +10,7 @@
 
 ## Layers and counts
 
-At the time of writing, `mvn clean test` runs **321 tests**: 266 in the engine, 55 in the agent.
+At the time of writing, `mvn clean test` runs **361 tests**: 266 in the engine, 95 in the agent.
 
 | Layer | Test class | Tests | Style |
 |---|---|---|---|
@@ -33,7 +33,7 @@ At the time of writing, `mvn clean test` runs **321 tests**: 266 in the engine, 
 | Agent tools | `DatabaseToolsTest` | 11 | Tools against a real database |
 | Agent loop | `AnalystAgentTest` | 16 | `ScriptedChatModel` |
 | CLI | `ReplTest` | 7 | Streams in memory |
-| Demo/eval | `DemoDataTest`, `EvalRunnerTest` | 1 + 8 | Harness validated with scripted models |
+| Demo/eval | `DemoDataTest`, `EvalRunnerTest`, `AnswerCheckerTest` | 1 + 32 + 16 | Harness validated with scripted models |
 
 ## Fixtures
 

@@ -1,0 +1,244 @@
+diff --git a/engine/src/main/java/dev/frierendb/engine/catalog/Catalog.java b/engine/src/main/java/dev/frierendb/engine/catalog/Catalog.java
+index f45f041..b07a939 100644
+--- a/engine/src/main/java/dev/frierendb/engine/catalog/Catalog.java
++++ b/engine/src/main/java/dev/frierendb/engine/catalog/Catalog.java
+@@ -26,7 +26,7 @@ import java.util.regex.Pattern;
+ public final class Catalog implements AutoCloseable {
+ 
+     private static final int MAGIC = 0x46524E43;
+-    private static final int VERSION = 2;
++    private static final int VERSION = 3;
+     private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z_][A-Za-z0-9_]{0,63}");
+ 
+     private final Path dir;
+@@ -86,18 +86,23 @@ public final class Catalog implements AutoCloseable {
+         }
+     }
+ 
++    public synchronized IndexInfo createIndex(String name, String tableName, String columnName) {
++        return createIndex(name, tableName, columnName, false);
++    }
++
+     /**
+      * Creates an index on one column and fills it from the rows already in the table. The index
+      * file is built first and only registered once it is complete and on disk.
+      */
+-    public synchronized IndexInfo createIndex(String name, String tableName, String columnName) {
++    public synchronized IndexInfo createIndex(String name, String tableName, String columnName,
++            boolean unique) {
+         String indexKey = normalize("index", name);
+         if (indexExists(indexKey)) {
+             throw new CatalogException("Index already exists: " + name);
+         }
+         Table table = table(tableName);
+         int ordinal = table.schema().requireIndexOf(columnName);
+-        IndexInfo info = new IndexInfo(indexKey, table.name(), table.schema().column(ordinal).name());
++        IndexInfo info = new IndexInfo(indexKey, table.name(), table.schema().column(ordinal).name(), unique);
+         Path path = indexPath(table.name(), indexKey);
+         deleteStale(path);
+         TableIndex index;
+@@ -211,6 +216,7 @@ public final class Catalog implements AutoCloseable {
+                 for (IndexInfo index : indexes) {
+                     out.writeUTF(index.name());
+                     out.writeUTF(index.column());
++                    out.writeBoolean(index.unique());
+                 }
+             }
+         } catch (IOException e) {
+@@ -251,12 +257,13 @@ public final class Catalog implements AutoCloseable {
+                 for (int i = 0; i < indexCount; i++) {
+                     String indexName = in.readUTF();
+                     String columnName = in.readUTF();
++                    boolean unique = version >= 3 && in.readBoolean();
+                     Path indexFile = indexPath(table.name(), normalize("index", indexName));
+                     if (!Files.exists(indexFile)) {
+                         throw new CatalogException("Index file missing for index " + indexName + ": " + indexFile);
+                     }
+                     int ordinal = table.schema().requireIndexOf(columnName);
+-                    table.attach(table.openIndex(new IndexInfo(indexName, table.name(), columnName), ordinal, indexFile));
++                    table.attach(table.openIndex(new IndexInfo(indexName, table.name(), columnName, unique), ordinal, indexFile));
+                 }
+             }
+         } catch (IOException | IllegalArgumentException e) {
+diff --git a/engine/src/main/java/dev/frierendb/engine/catalog/IndexInfo.java b/engine/src/main/java/dev/frierendb/engine/catalog/IndexInfo.java
+index 9098dc2..700a9ff 100644
+--- a/engine/src/main/java/dev/frierendb/engine/catalog/IndexInfo.java
++++ b/engine/src/main/java/dev/frierendb/engine/catalog/IndexInfo.java
+@@ -1,4 +1,9 @@
+ package dev.frierendb.engine.catalog;
+ 
+-/** Definition of a secondary index: its name, the table it belongs to and the indexed column. */
+-public record IndexInfo(String name, String table, String column) {}
++/** Definition of a secondary index: its name, the table it belongs to, the indexed column and whether keys are unique. */
++public record IndexInfo(String name, String table, String column, boolean unique) {
++
++    public IndexInfo(String name, String table, String column) {
++        this(name, table, column, false);
++    }
++}
+diff --git a/engine/src/main/java/dev/frierendb/engine/catalog/Table.java b/engine/src/main/java/dev/frierendb/engine/catalog/Table.java
+index 1eabb71..b9a39df 100644
+--- a/engine/src/main/java/dev/frierendb/engine/catalog/Table.java
++++ b/engine/src/main/java/dev/frierendb/engine/catalog/Table.java
+@@ -12,11 +12,13 @@ import dev.frierendb.engine.types.DataType;
+ import dev.frierendb.engine.types.Value;
+ import java.nio.file.Path;
+ import java.util.ArrayList;
++import java.util.HashSet;
+ import java.util.Iterator;
+ import java.util.List;
+ import java.util.Locale;
+ import java.util.Map;
+ import java.util.NoSuchElementException;
++import java.util.Set;
+ import java.util.TreeMap;
+ 
+ /** Rows of one table in a heap file, plus the secondary indexes that are kept in step with them. */
+@@ -59,6 +61,25 @@ public final class Table {
+         }
+     }
+ 
++    /**
++     * Throws if replacing the rows {@code removed} by the rows {@code added} would leave two equal keys in
++     * a unique index. It looks at the final state only, so a statement may swap or shift keys.
++     */
++    public void checkUnique(Set<RecordId> removed, List<Row> added) {
++        for (TableIndex index : indexes.values()) {
++            if (!index.info().unique()) {
++                continue;
++            }
++            Set<Value> keys = new HashSet<>();
++            for (Row row : added) {
++                Value key = row.get(index.ordinal());
++                if (!key.isNull() && (!keys.add(key) || !removed.containsAll(index.tree().find(key)))) {
++                    throw new UniqueViolationException(index.info(), key);
++                }
++            }
++        }
++    }
++
+     public RecordId insert(Row row) {
+         checkIndexable(row);
+         RecordId id = heap.insert(RowCodec.encode(schema, row));
+@@ -160,6 +181,10 @@ public final class Table {
+             for (Iterator<RowEntry> it = scan(); it.hasNext(); ) {
+                 RowEntry entry = it.next();
+                 index.check(entry.row());
++                Value key = entry.row().get(ordinal);
++                if (info.unique() && !key.isNull() && !tree.find(key).isEmpty()) {
++                    throw new UniqueViolationException(info, key);
++                }
+                 index.add(entry.row(), entry.id());
+             }
+             pool.flush(indexFile);
+diff --git a/engine/src/main/java/dev/frierendb/engine/catalog/UniqueViolationException.java b/engine/src/main/java/dev/frierendb/engine/catalog/UniqueViolationException.java
+new file mode 100644
+index 0000000..6d5af3e
+--- /dev/null
++++ b/engine/src/main/java/dev/frierendb/engine/catalog/UniqueViolationException.java
+@@ -0,0 +1,15 @@
++package dev.frierendb.engine.catalog;
++
++import dev.frierendb.engine.FrierenException;
++import dev.frierendb.engine.types.Value;
++
++/** A statement would leave two rows with the same key in a unique index. */
++public class UniqueViolationException extends FrierenException {
++
++    private static final long serialVersionUID = 1L;
++
++    public UniqueViolationException(IndexInfo index, Value key) {
++        super("Duplicate value " + key + " for unique index " + index.name()
++                + " on " + index.table() + " (" + index.column() + ")");
++    }
++}
+diff --git a/engine/src/main/java/dev/frierendb/engine/exec/Executor.java b/engine/src/main/java/dev/frierendb/engine/exec/Executor.java
+index 3e7ba81..83d9aa4 100644
+--- a/engine/src/main/java/dev/frierendb/engine/exec/Executor.java
++++ b/engine/src/main/java/dev/frierendb/engine/exec/Executor.java
+@@ -15,6 +15,7 @@ import java.util.HashSet;
+ import java.util.Iterator;
+ import java.util.List;
+ import java.util.Set;
++import java.util.stream.Collectors;
+ 
+ /**
+  * Runs parsed statements against a catalog. Not thread-safe; callers serialise access. It never
+@@ -89,6 +90,7 @@ public final class Executor {
+             prepared.add(schema.conform(List.of(values)));
+         }
+         prepared.forEach(table::checkIndexable);
++        table.checkUnique(Set.of(), prepared);
+         prepared.forEach(table::insert);
+         return QueryResult.affected(prepared.size());
+     }
+@@ -137,6 +139,7 @@ public final class Executor {
+             replacements.add(schema.conform(updated));
+         }
+         replacements.forEach(table::checkIndexable);
++        table.checkUnique(matches.stream().map(Table.RowEntry::id).collect(Collectors.toSet()), replacements);
+         for (int i = 0; i < matches.size(); i++) {
+             table.update(matches.get(i).id(), replacements.get(i));
+         }
+@@ -202,7 +205,7 @@ public final class Executor {
+         if (create.ifNotExists() && catalog.indexExists(create.name())) {
+             return QueryResult.affected(0);
+         }
+-        catalog.createIndex(create.name(), create.table(), create.column());
++        catalog.createIndex(create.name(), create.table(), create.column(), create.unique());
+         return QueryResult.affected(0);
+     }
+ 
+diff --git a/engine/src/main/java/dev/frierendb/engine/sql/Parser.java b/engine/src/main/java/dev/frierendb/engine/sql/Parser.java
+index dd00232..a761a95 100644
+--- a/engine/src/main/java/dev/frierendb/engine/sql/Parser.java
++++ b/engine/src/main/java/dev/frierendb/engine/sql/Parser.java
+@@ -84,7 +84,11 @@ public final class Parser {
+             return delete();
+         }
+         if (acceptKeyword("create")) {
+-            return acceptKeyword("index") ? createIndex() : createTable();
++            if (acceptKeyword("unique")) {
++                expectKeyword("index");
++                return createIndex(true);
++            }
++            return acceptKeyword("index") ? createIndex(false) : createTable();
+         }
+         if (acceptKeyword("drop")) {
+             return acceptKeyword("index") ? dropIndex() : dropTable();
+@@ -293,7 +297,7 @@ public final class Parser {
+         return new ColumnDef(name, type, nullable);
+     }
+ 
+-    private Statement createIndex() {
++    private Statement createIndex(boolean unique) {
+         boolean ifNotExists = false;
+         if (acceptKeyword("if")) {
+             expectKeyword("not");
+@@ -309,7 +313,7 @@ public final class Parser {
+             throw error(peek(), "An index covers exactly one column");
+         }
+         expectSymbol(")");
+-        return new Statement.CreateIndex(name, table, column, ifNotExists);
++        return new Statement.CreateIndex(name, table, column, ifNotExists, unique);
+     }
+ 
+     private Statement dropIndex() {
+diff --git a/engine/src/main/java/dev/frierendb/engine/sql/Statement.java b/engine/src/main/java/dev/frierendb/engine/sql/Statement.java
+index 546db4e..dea936f 100644
+--- a/engine/src/main/java/dev/frierendb/engine/sql/Statement.java
++++ b/engine/src/main/java/dev/frierendb/engine/sql/Statement.java
+@@ -81,7 +81,12 @@ public sealed interface Statement {
+ 
+     record DropTable(String name, boolean ifExists) implements Statement {}
+ 
+-    record CreateIndex(String name, String table, String column, boolean ifNotExists) implements Statement {}
++    record CreateIndex(String name, String table, String column, boolean ifNotExists, boolean unique)
++            implements Statement {
++        public CreateIndex(String name, String table, String column, boolean ifNotExists) {
++            this(name, table, column, ifNotExists, false);
++        }
++    }
+ 
+     record DropIndex(String name, boolean ifExists) implements Statement {}
+ 

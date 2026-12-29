@@ -8,27 +8,35 @@ import dev.frierendb.engine.Database;
 import dev.frierendb.engine.FrierenException;
 import dev.frierendb.engine.exec.QueryOptions;
 import dev.frierendb.engine.exec.QueryResult;
-import dev.frierendb.engine.types.Value;
+import dev.frierendb.engine.sql.Parser;
+import dev.frierendb.engine.sql.Statement;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 
 /**
- * Scores an agent by execution accuracy: the last successful query it ran must return the same
- * values as the reference query. Row order matters only when the reference query has ORDER BY.
+ * Scores an agent on two independent checks, neither of which uses a model:
+ *
+ * <ol>
+ *   <li>one of the queries it ran returns the reference result on the visible database <em>and</em> on
+ *       every hidden variant, so hardcoded or coincidentally correct queries fail;
+ *   <li>its final text states the values of the reference result.
+ * </ol>
+ *
+ * <p>Row order matters only when the reference query has ORDER BY.
  */
 public final class EvalRunner {
 
     private final AnalystAgent agent;
     private final Database db;
+    private final List<EvalVariants.Variant> variants;
 
-    public EvalRunner(AnalystAgent agent, Database db) {
+    public EvalRunner(AnalystAgent agent, Database db, List<EvalVariants.Variant> variants) {
         this.agent = agent;
         this.db = db;
+        this.variants = List.copyOf(variants);
     }
 
     public static List<EvalCase> loadCases(InputStream in) {
@@ -48,53 +56,81 @@ public final class EvalRunner {
     }
 
     private EvalReport.CaseResult score(EvalCase evalCase) {
-        List<List<String>> expected;
+        Reference reference;
         try {
-            expected = normalize(db.query(evalCase.goldSql(), QueryOptions.unlimited()),
-                    evalCase.goldSql().toLowerCase(Locale.ROOT).contains("order by"));
+            reference = reference(evalCase.goldSql());
         } catch (FrierenException e) {
-            return new EvalReport.CaseResult(evalCase, false, "reference query is broken: " + e.getMessage());
+            return fail(evalCase, "reference query is broken: " + e.getMessage());
         }
         AgentRun run = agent.ask(evalCase.question());
         if (run.status() != AgentRun.Status.ANSWERED) {
-            return new EvalReport.CaseResult(evalCase, false, "run ended as " + run.status() + ": " + run.answer());
+            return fail(evalCase, "run ended as " + run.status() + ": " + run.answer());
         }
         List<String> queries = run.successfulQueries();
         if (queries.isEmpty()) {
-            return new EvalReport.CaseResult(evalCase, false, "the agent answered without running a successful query");
+            return fail(evalCase, "the agent answered without running a successful query");
         }
-        String sql = queries.get(queries.size() - 1);
-        List<List<String>> actual;
+        // Any query may be the one that answers the question: agents often run a sanity check afterwards.
+        String problem = null;
+        for (String sql : queries) {
+            problem = problemWith(sql, reference);
+            if (problem == null) {
+                break;
+            }
+        }
+        if (problem != null) {
+            return fail(evalCase, problem + " (last query: " + queries.get(queries.size() - 1) + ")");
+        }
+        return AnswerChecker.missingValue(run.answer(), reference.visible())
+                .map(value -> fail(evalCase, "the query was right but the final answer does not state " + value))
+                .orElseGet(() -> new EvalReport.CaseResult(evalCase, true, ""));
+    }
+
+    private static EvalReport.CaseResult fail(EvalCase evalCase, String detail) {
+        return new EvalReport.CaseResult(evalCase, false, detail);
+    }
+
+    /** Reference results: one for the visible database, then one per variant in order. */
+    private record Reference(boolean ordered, QueryResult visible, List<QueryResult> hidden) {}
+
+    private Reference reference(String goldSql) {
+        boolean ordered = Parser.parse(goldSql) instanceof Statement.Select s && !s.orderBy().isEmpty();
+        return new Reference(ordered, runOn(db, goldSql),
+                variants.stream().map(v -> runOn(v.db(), goldSql)).toList());
+    }
+
+    /** Returns null if the query is right everywhere under one and the same choice of columns. */
+    private String problemWith(String sql, Reference reference) {
+        QueryResult visible;
         try {
-            actual = normalize(db.query(sql, QueryOptions.unlimited()),
-                    evalCase.goldSql().toLowerCase(Locale.ROOT).contains("order by"));
+            visible = runOn(db, sql);
         } catch (FrierenException e) {
-            return new EvalReport.CaseResult(evalCase, false, "could not re-run the agent's query: " + e.getMessage());
+            return "could not re-run the agent's query: " + e.getMessage();
         }
-        if (actual.equals(expected)) {
-            return new EvalReport.CaseResult(evalCase, true, "");
+        List<int[]> mappings = new ArrayList<>(ResultComparator.columnMappings(
+                reference.visible().columns().size(), visible.columns().size()));
+        mappings.removeIf(m -> !ResultComparator.matches(reference.visible(), visible, m, reference.ordered()));
+        if (mappings.isEmpty()) {
+            return "expected " + reference.visible().rows() + " but the query returned " + visible.rows();
         }
-        return new EvalReport.CaseResult(evalCase, false,
-                "expected " + expected + " but the agent's query (" + sql + ") returned " + actual);
+        for (int i = 0; i < variants.size(); i++) {
+            String name = variants.get(i).name();
+            QueryResult expected = reference.hidden().get(i);
+            QueryResult actual;
+            try {
+                actual = runOn(variants.get(i).db(), sql);
+            } catch (FrierenException e) {
+                return "the query fails on hidden variant '" + name + "': " + e.getMessage();
+            }
+            mappings.removeIf(m -> !ResultComparator.matches(expected, actual, m, reference.ordered()));
+            if (mappings.isEmpty()) {
+                return "right on the visible data but wrong on hidden variant '" + name + "'";
+            }
+        }
+        return null;
     }
 
-    private static List<List<String>> normalize(QueryResult result, boolean ordered) {
-        List<List<String>> rows = new ArrayList<>();
-        for (var row : result.rows()) {
-            rows.add(row.values().stream().map(EvalRunner::canonical).toList());
-        }
-        if (!ordered) {
-            rows.sort((a, b) -> String.join("\u0000", a).compareTo(String.join("\u0000", b)));
-        }
-        return Collections.unmodifiableList(rows);
-    }
-
-    private static String canonical(Value value) {
-        return switch (value) {
-            case Value.NullValue n -> "NULL";
-            case Value.IntValue i -> String.format(Locale.ROOT, "%.4f", (double) i.value());
-            case Value.DoubleValue d -> String.format(Locale.ROOT, "%.4f", d.value());
-            default -> value.toString();
-        };
+    private static QueryResult runOn(Database database, String sql) {
+        return database.query(sql, QueryOptions.unlimited());
     }
 }

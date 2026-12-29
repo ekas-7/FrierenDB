@@ -4,6 +4,7 @@ import dev.frierendb.agent.core.AgentConfig;
 import dev.frierendb.agent.core.AnalystAgent;
 import dev.frierendb.agent.demo.DemoData;
 import dev.frierendb.agent.eval.EvalRunner;
+import dev.frierendb.agent.eval.EvalVariants;
 import dev.frierendb.agent.model.ChatModel;
 import dev.frierendb.agent.model.OpenAiCompatibleModel;
 import dev.frierendb.engine.Database;
@@ -73,8 +74,9 @@ public final class Main {
                 if (agent == null) {
                     fail(unavailable);
                 }
-                try (InputStream in = Main.class.getResourceAsStream("/eval/university-questions.json")) {
-                    var report = new EvalRunner(agent, db).run(EvalRunner.loadCases(in));
+                try (InputStream in = Main.class.getResourceAsStream("/eval/university-questions.json");
+                        EvalVariants variants = EvalVariants.open()) {
+                    var report = new EvalRunner(agent, db, variants.all()).run(EvalRunner.loadCases(in));
                     System.out.println(report.summary());
                 }
                 return;

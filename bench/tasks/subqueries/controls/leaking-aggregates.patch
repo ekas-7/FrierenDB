@@ -1,0 +1,13 @@
+diff --git a/engine/src/main/java/dev/frierendb/engine/exec/Planner.java b/engine/src/main/java/dev/frierendb/engine/exec/Planner.java
+index 9b80e3d..33cd20d 100644
+--- a/engine/src/main/java/dev/frierendb/engine/exec/Planner.java
++++ b/engine/src/main/java/dev/frierendb/engine/exec/Planner.java
+@@ -257,7 +257,7 @@ final class Planner {
+             // Aggregates inside a subquery belong to the subquery.
+             case Expr.InSubquery in -> containsAggregate(in.operand());
+             case Expr.Exists e -> false;
+-            case Expr.ScalarSubquery s -> false;
++            case Expr.ScalarSubquery s -> usesAggregates(s.query());
+             case Expr.Call c -> c.arguments().stream().anyMatch(Planner::containsAggregate);
+         };
+     }

@@ -1,0 +1,17 @@
+diff --git a/engine/src/main/java/dev/frierendb/engine/exec/Executor.java b/engine/src/main/java/dev/frierendb/engine/exec/Executor.java
+index 83d9aa4..07b045f 100644
+--- a/engine/src/main/java/dev/frierendb/engine/exec/Executor.java
++++ b/engine/src/main/java/dev/frierendb/engine/exec/Executor.java
+@@ -90,8 +90,10 @@ public final class Executor {
+             prepared.add(schema.conform(List.of(values)));
+         }
+         prepared.forEach(table::checkIndexable);
+-        table.checkUnique(Set.of(), prepared);
+-        prepared.forEach(table::insert);
++        for (Row row : prepared) {
++            table.checkUnique(Set.of(), List.of(row));
++            table.insert(row);
++        }
+         return QueryResult.affected(prepared.size());
+     }
+ 

@@ -93,7 +93,7 @@ Model errors that are marked *retryable* (HTTP 429/5xx, network errors, malforme
 
 ## Flow 4 (support): evaluation
 
-`--eval` loads `eval/university-questions.json`, and for each question: runs the reference SQL to get the expected values; runs the agent; takes the **last successful `run_query`** from the trace; re-runs that SQL unmodified (unlimited options); compares values (rows sorted unless the reference has `ORDER BY`; numbers formatted to 4 decimals). See [`../build-guide/19-cli-demo-and-eval.md`](../build-guide/19-cli-demo-and-eval.md).
+`--eval` loads `eval/university-questions.json`, and for each question: runs the reference SQL on the visible database and on two hidden variants of it; runs the agent on the visible one; and re-runs the agent's successful queries everywhere. The case passes only if one query gives the reference result on **every** database and the final text states the values. No model is used as a judge. See [`../build-guide/19-cli-demo-and-eval.md`](../build-guide/19-cli-demo-and-eval.md).
 
 ## Failure behaviour at a glance
 

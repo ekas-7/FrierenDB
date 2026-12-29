@@ -1,0 +1,3 @@
+title = "Rebuild crash recovery from the write-ahead log"
+category = "feature-build"
+timeout_seconds = 300

@@ -1,0 +1,12 @@
+diff --git a/engine/src/main/java/dev/frierendb/engine/exec/ExpressionCompiler.java b/engine/src/main/java/dev/frierendb/engine/exec/ExpressionCompiler.java
+index f84475e..71c887d 100644
+--- a/engine/src/main/java/dev/frierendb/engine/exec/ExpressionCompiler.java
++++ b/engine/src/main/java/dev/frierendb/engine/exec/ExpressionCompiler.java
+@@ -202,7 +202,6 @@ final class ExpressionCompiler {
+                 if (SqlValues.isTrue(eq)) {
+                     return Value.of(!negated);
+                 }
+-                unknown |= eq.isNull();
+             }
+             return unknown ? Value.NULL : Value.of(negated);
+         };

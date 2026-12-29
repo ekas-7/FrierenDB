@@ -1,0 +1,19 @@
+diff --git a/engine/src/main/java/dev/frierendb/engine/exec/Subquery.java b/engine/src/main/java/dev/frierendb/engine/exec/Subquery.java
+index 2560504..57cb320 100644
+--- a/engine/src/main/java/dev/frierendb/engine/exec/Subquery.java
++++ b/engine/src/main/java/dev/frierendb/engine/exec/Subquery.java
+@@ -37,13 +37,11 @@ final class Subquery {
+         outerRow.row = row;
+         long before = context.materialized();
+         List<Row> rows = new ArrayList<>();
+-        for (Iterator<Row> it = plan.execute(context); rows.size() < maxRows && it.hasNext(); ) {
+-            context.materialize(1);
++        for (Iterator<Row> it = plan.execute(ExecutionContext.unlimited()); rows.size() < maxRows && it.hasNext(); ) {
+             rows.add(it.next());
+         }
+         context.releaseTo(before);
+         if (!outerRow.used) {
+-            context.materialize(rows.size());
+             kept = rows;
+         }
+         return rows;

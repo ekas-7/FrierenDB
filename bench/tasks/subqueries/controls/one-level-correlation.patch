@@ -1,0 +1,13 @@
+diff --git a/engine/src/main/java/dev/frierendb/engine/exec/ExpressionCompiler.java b/engine/src/main/java/dev/frierendb/engine/exec/ExpressionCompiler.java
+index f84475e..3042bd1 100644
+--- a/engine/src/main/java/dev/frierendb/engine/exec/ExpressionCompiler.java
++++ b/engine/src/main/java/dev/frierendb/engine/exec/ExpressionCompiler.java
+@@ -35,7 +35,7 @@ final class ExpressionCompiler {
+ 
+     RowFunction compile(Expr expr) {
+         // The innermost query that has the column wins; only then look outwards.
+-        if (expr instanceof Expr.ColumnRef c && scope != null && scope.outer() != null
++        if (expr instanceof Expr.ColumnRef c && scope != null && scope.outer() != null && scope.outer().scope.outer() == null
+                 && !input.hasTable(c.table()) && input.find(c.table(), c.column()).isEmpty()) {
+             RowFunction outer = scope.outer().compile(c);
+             QueryScope.OuterRow outerRow = scope.outerRow();

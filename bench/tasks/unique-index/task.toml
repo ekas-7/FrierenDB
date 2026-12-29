@@ -1,0 +1,3 @@
+title = "Add unique indexes"
+category = "feature-build"
+timeout_seconds = 300

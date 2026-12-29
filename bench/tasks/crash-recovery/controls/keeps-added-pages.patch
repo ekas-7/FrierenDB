@@ -1,0 +1,13 @@
+diff --git a/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java b/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java
+index bfda137..71bd65b 100644
+--- a/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java
++++ b/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java
+@@ -88,7 +88,7 @@ public final class Recovery {
+                 }
+                 if (record.before() == null) {
+                     if (record.pageId() < file.pageCount()) {
+-                        file.truncate(record.pageId());
++                        file.write(record.pageId(), new byte[PageFile.PAGE_SIZE]);
+                     }
+                 } else {
+                     put(file, record.pageId(), record.before());

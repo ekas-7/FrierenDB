@@ -1,0 +1,13 @@
+diff --git a/engine/src/main/java/dev/frierendb/engine/exec/Subquery.java b/engine/src/main/java/dev/frierendb/engine/exec/Subquery.java
+index 2560504..27de0e7 100644
+--- a/engine/src/main/java/dev/frierendb/engine/exec/Subquery.java
++++ b/engine/src/main/java/dev/frierendb/engine/exec/Subquery.java
+@@ -42,7 +42,7 @@ final class Subquery {
+             rows.add(it.next());
+         }
+         context.releaseTo(before);
+-        if (!outerRow.used) {
++        if (kept == null) {
+             context.materialize(rows.size());
+             kept = rows;
+         }

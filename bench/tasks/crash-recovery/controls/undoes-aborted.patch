@@ -1,0 +1,12 @@
+diff --git a/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java b/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java
+index bfda137..8ba1887 100644
+--- a/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java
++++ b/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java
+@@ -61,7 +61,6 @@ public final class Recovery {
+         }
+         Set<Long> unfinished = new HashSet<>(seen);
+         unfinished.removeAll(committed);
+-        unfinished.removeAll(aborted);
+ 
+         Map<String, PageFile> files = new HashMap<>();
+         int redone = 0;

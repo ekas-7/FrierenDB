@@ -1,0 +1,13 @@
+diff --git a/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java b/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java
+index bfda137..3f947fd 100644
+--- a/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java
++++ b/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java
+@@ -77,7 +77,7 @@ public final class Recovery {
+                 }
+             }
+             List<Wal.LogRecord> all = contents.records();
+-            for (int i = all.size() - 1; i >= 0; i--) {
++            for (int i = 0; i < all.size(); i++) {
+                 Wal.LogRecord record = all.get(i);
+                 if (record.type() != Wal.Type.UPDATE || !unfinished.contains(record.txId())) {
+                     continue;

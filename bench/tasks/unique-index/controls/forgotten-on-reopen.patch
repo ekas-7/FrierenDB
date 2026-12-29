@@ -1,0 +1,13 @@
+diff --git a/engine/src/main/java/dev/frierendb/engine/catalog/Catalog.java b/engine/src/main/java/dev/frierendb/engine/catalog/Catalog.java
+index b07a939..3582ef5 100644
+--- a/engine/src/main/java/dev/frierendb/engine/catalog/Catalog.java
++++ b/engine/src/main/java/dev/frierendb/engine/catalog/Catalog.java
+@@ -216,7 +216,7 @@ public final class Catalog implements AutoCloseable {
+                 for (IndexInfo index : indexes) {
+                     out.writeUTF(index.name());
+                     out.writeUTF(index.column());
+-                    out.writeBoolean(index.unique());
++                    out.writeBoolean(false);
+                 }
+             }
+         } catch (IOException e) {

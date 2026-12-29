@@ -4,7 +4,7 @@
 
 An embedded relational database engine written from scratch in Java 21, with a natural-language analyst on top: ask a question in English, and an agent inspects the schema, writes read-only SQL, runs it through bounded tools, and explains the result.
 
-> **Status: working prototype.** Storage, catalog, B+ tree indexes, a write-ahead log with transactions and crash recovery, the SQL engine and the agent are implemented and tested (321 tests). The agent has been tested against scripted models and a local HTTP server only; it has not been run against a live LLM, so no accuracy figure is claimed. No performance benchmarks have been run, so none are claimed. See [Status](#status) and the limits listed there.
+> **Status: working prototype.** Storage, catalog, B+ tree indexes, a write-ahead log with transactions and crash recovery, the SQL engine and the agent are implemented and tested (361 tests). The agent has been tested against scripted models and a local HTTP server only; it has not been run against a live LLM, so no accuracy figure is claimed. No performance benchmarks have been run, so none are claimed. See [Status](#status) and the limits listed there.
 
 ## Status
 
@@ -22,6 +22,7 @@ An embedded relational database engine written from scratch in Java 21, with a n
 | B+ tree secondary indexes (`CREATE INDEX`), automatic maintenance, rule-based index-aware planning (`IndexScan` in `EXPLAIN`) | Done, tested against oracles |
 | Write-ahead log, atomic statements, `BEGIN`/`COMMIT`/`ROLLBACK`, crash recovery on open | Done, tested with simulated crashes |
 | Performance numbers for indexes or the log | Not measured |
+| [FrierenBench](bench/README.md): repository-level coding tasks with hidden tests | 3 tasks, validated; no coding agent run yet |
 
 ## Requirements
 
@@ -63,7 +64,7 @@ export FRIEREN_LLM_API_KEY=<key>                    # omit for local servers
 export FRIEREN_LLM_BASE_URL=http://localhost:11434/v1   # default: https://api.openai.com/v1
 ```
 
-`--eval` runs the 12 bundled questions against the configured model and reports execution accuracy (the agent's final query must return the same values as a reference query).
+`--eval` runs the 12 bundled questions against the configured model and reports execution accuracy. A query must return the reference result on the visible data and on two hidden variants of it, and the final answer must state the values, so hardcoded or lucky queries fail. No model acts as judge.
 
 ## How the agent is kept safe
 
@@ -79,6 +80,7 @@ frierendb/            Maven multi-module build
   agent/              Analyst agent, tools, model client, CLI, evaluation
     src/main/java/dev/frierendb/agent/
       model/ tools/ core/ cli/ demo/ eval/
+bench/                Coding tasks built from the engine, with a Python and Docker grader
 docs/                 Design notes, progress log and README assets
 ```
 

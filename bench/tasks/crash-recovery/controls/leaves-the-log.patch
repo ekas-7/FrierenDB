@@ -1,0 +1,12 @@
+diff --git a/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java b/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java
+index bfda137..f2dbd18 100644
+--- a/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java
++++ b/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java
+@@ -103,7 +103,6 @@ public final class Recovery {
+                 file.close();
+             }
+         }
+-        emptyLog(logPath);
+         return new Report(committed.size(), unfinished.size(), redone, undone, contents.tornTail());
+     }
+ 
