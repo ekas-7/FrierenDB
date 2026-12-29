@@ -15,14 +15,14 @@ Everything under "Roadmap (not built)" is a design sketch, not a feature. Nothin
 | SQL | No subqueries, CTEs, `UNION`, `CASE`, `OFFSET`, window functions, comma joins, `ALTER`, `PRIMARY KEY`/`UNIQUE`/`FOREIGN KEY`/`DEFAULT`, unique or multi-column indexes. `VARCHAR(n)` is parsed but the length is ignored. |
 | Identifiers | Table names limited to `[A-Za-z_][A-Za-z0-9_]{0,63}`; they are stored lower-case. Column lookups are case-insensitive. |
 | Types | `INT` is 64-bit; no dates, decimals, blobs. |
-| Agent | Only OpenAI-style endpoints; never run against a live model in this repo; 12 evaluation questions on one small dataset. |
+| Agent | Only OpenAI-style endpoints; one live run so far ([results](../results/README.md)); 12 evaluation questions on one small dataset. |
 | Packaging | No fat jar; run from class directories. |
 | Scans | `HeapFile.scan` visits only the pages that existed when it started. |
 
 ## Roadmap (not built)
 
-### R1. Evaluate against a real model
-Run `--eval` with a model, record model name, date, score and failures in `docs/`. Fix the prompt or tools based on observed failures. This is the highest-value next step because it replaces assumptions with measurements.
+### R1. Evaluate against real models: started
+The first run and its analysis are in [`../results/README.md`](../results/README.md). Next: harder questions, repeated runs and more models.
 
 ### R2. B+ tree index: built
 See [07](07-indexes-and-index-aware-planning.md), [`../lld/08-index-internals.md`](../lld/08-index-internals.md) and [build step 21](../build-guide/21-indexes-sql-and-planning.md). Possible follow-ups, none started: merge or redistribute on delete, unique and multi-column indexes, index-ordered `ORDER BY` (skip the sort), index nested-loop joins, statistics and a cost model, an index-only scan.

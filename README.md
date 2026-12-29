@@ -4,7 +4,7 @@
 
 An embedded relational database engine written from scratch in Java 21, with a natural-language analyst on top: ask a question in English, and an agent inspects the schema, writes read-only SQL, runs it through bounded tools, and explains the result.
 
-> **Status: working prototype.** Storage, catalog, B+ tree indexes, a write-ahead log with transactions and crash recovery, the SQL engine and the agent are implemented and tested (361 tests). The agent has been tested against scripted models and a local HTTP server only; it has not been run against a live LLM, so no accuracy figure is claimed. No performance benchmarks have been run, so none are claimed. See [Status](#status) and the limits listed there.
+> **Status: working prototype.** Storage, catalog, B+ tree indexes, a write-ahead log with transactions and crash recovery, the SQL engine and the agent are implemented and tested (365 tests). In one run, `gpt-6.2-sol` scored 11/12 on the bundled questions; that is a smoke test, and [the results page](docs/results/README.md) explains the failure. No performance benchmarks have been run, so none are claimed. See [Status](#status) and the limits listed there.
 
 ## Status
 
@@ -16,9 +16,9 @@ An embedded relational database engine written from scratch in Java 21, with a n
 | Persistent catalog (format v2, loads v1) | Done, tested |
 | SQL lexer, parser, planner, executor (joins, grouping, aggregates, ordering, writes, `EXPLAIN`) | Done, tested |
 | Read-only query mode with row, time and memory limits | Done, tested |
-| Analyst agent: schema/query/explain tools, bounded loop, OpenAI-compatible provider | Done, tested with scripted models and a local HTTP server |
+| Analyst agent: schema/query/explain tools, bounded loop, OpenAI-compatible provider | Done, tested with scripted models, a local HTTP server and one live model |
 | Interactive CLI, demo dataset, execution-accuracy evaluation harness | Done, tested |
-| Accuracy of a real LLM on the evaluation set | Not measured |
+| Accuracy of a real LLM on the evaluation set | 11/12 for `gpt-6.2-sol`, one run on 2026-12-29 ([transcripts and analysis](docs/results/README.md)) |
 | B+ tree secondary indexes (`CREATE INDEX`), automatic maintenance, rule-based index-aware planning (`IndexScan` in `EXPLAIN`) | Done, tested against oracles |
 | Write-ahead log, atomic statements, `BEGIN`/`COMMIT`/`ROLLBACK`, crash recovery on open | Done, tested with simulated crashes |
 | Performance numbers for indexes or the log | Not measured |

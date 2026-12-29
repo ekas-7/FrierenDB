@@ -32,7 +32,7 @@ Engine and agent exist end to end, with B+ tree indexes and a write-ahead log wi
 | 11 | Write-ahead log, transactional buffer pool, recovery | `WalTest` (9), `BufferPoolTransactionTest` (12), `RecoveryTest` (11, incl. the log cut at every record boundary), `PageFile`/`HeapFile` additions |
 | 12 | `BEGIN`/`COMMIT`/`ROLLBACK`, atomic statements, recovery on open | `SqlTransactionTest` (17), `CrashRecoveryTest` (8: directory copies of a live database, log cuts, random workloads vs an oracle), parser tests; behaviour checked through the CLI |
 
-Full reactor: 266 engine tests and 95 agent tests, all passing (`mvn clean test`, JDK 21). Several tests were checked by mutation: breaking the write-ahead logging, rollback's log undo, recovery's undo or redo, recovery at open, the post-rollback catalog reload, or the child-selection rule makes the named tests fail.
+Full reactor: 266 engine tests and 99 agent tests, all passing (`mvn clean test`, JDK 21). Several tests were checked by mutation: breaking the write-ahead logging, rollback's log undo, recovery's undo or redo, recovery at open, the post-rollback catalog reload, or the child-selection rule makes the named tests fail.
 
 ## Known issues and limitations
 
@@ -42,14 +42,14 @@ Full reactor: 266 engine tests and 95 agent tests, all passing (`mvn clean test`
 - Records are limited to 4088 bytes (no overflow pages).
 - `VARCHAR(n)` length is parsed but not enforced. No `PRIMARY KEY` or `UNIQUE` constraints.
 - SQL gaps: subqueries, CTEs, `UNION`, `CASE`, `OFFSET`, window functions, comma joins.
-- The agent has never been run against a live LLM. The evaluation harness is validated only with scripted models (a model that replays the reference SQL scores 12/12; hardcoded, lucky, wrong or non-querying models score 0). Real accuracy is unknown.
-- Only OpenAI-compatible chat-completions endpoints are supported.
+- The agent has been run against one live LLM, once: `gpt-6.2-sol` scored 11/12 ([results](results/README.md)). The evaluation harness is validated with scripted models (a model that replays the reference SQL scores 12/12; hardcoded, lucky, wrong or non-querying models score 0).
+- Only OpenAI-compatible chat-completions endpoints and OpenAI's Responses API are supported.
 - The evaluation set is 12 questions on one small hand-written dataset; it is a smoke test, not a benchmark.
 - Maven defaults to JDK 26 on this machine, so builds must set `JAVA_HOME` to JDK 21 (the enforcer fails fast otherwise).
 
 ## Next milestones
 
-1. Run `--eval` against a real model, record the result with model name and date, and fix what it shows.
+1. Add harder evaluation questions: the first live run found the 12 current ones too easy ([results](results/README.md)).
 2. Measure index and commit performance honestly (workload, hardware, JDK, repetitions) before quoting any number.
 3. Optional: index merge/rebalance on delete, multi-column and unique indexes, index-ordered `ORDER BY`, statistics, record-level (logical) logging, locking.
 4. Optional REST API and structured logging.
