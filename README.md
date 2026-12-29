@@ -22,6 +22,7 @@ An embedded relational database engine written from scratch in Java 21, with a n
 | B+ tree secondary indexes (`CREATE INDEX`), automatic maintenance, rule-based index-aware planning (`IndexScan` in `EXPLAIN`) | Done, tested against oracles |
 | Write-ahead log, atomic statements, `BEGIN`/`COMMIT`/`ROLLBACK`, crash recovery on open | Done, tested with simulated crashes |
 | Performance numbers for indexes or the log | Not measured |
+| [FrierenBench](bench/README.md): repository-level coding tasks with hidden tests | 3 tasks, validated; no coding agent run yet |
 
 ## Requirements
 
@@ -79,6 +80,7 @@ frierendb/            Maven multi-module build
   agent/              Analyst agent, tools, model client, CLI, evaluation
     src/main/java/dev/frierendb/agent/
       model/ tools/ core/ cli/ demo/ eval/
+bench/                Coding tasks built from the engine, with a Python and Docker grader
 docs/                 Design notes, progress log and README assets
 ```
 
