@@ -31,6 +31,17 @@ python3 -m frierenbench run unique-index --label my-agent --trials 3 --agent-cmd
 
 The agent command runs on your machine with your permissions, and with network access if you have it. Only grading is isolated.
 
+### The built-in agent
+
+`solve` runs a small agent of its own: one OpenAI model with a shell and two file-editing tools. It works in a container without network, so it cannot look up the public solutions. The API key stays in a separate proxy, which records the cost of every request and refuses one that could pass the budget:
+
+```bash
+python3 -m frierenbench proxy --key-file ~/openai.key --budget 10 --rpm 3   # in one terminal
+python3 -m frierenbench solve unique-index --model gpt-6.2-sol --trials 3 --max-dollars 1   # in another
+```
+
+Each trial saves `transcript.jsonl` (every message, tool call and result), `changes.patch`, `grading.log` and `result.json` with steps, tokens and cost. Prices are listed in `frierenbench/proxy.py`; costs are computed from them and are rounded upwards, so they can differ from the bill.
+
 ## How a submission is graded
 
 1. A clean copy of the starting repository is built from pinned commit `6f12a94`.

@@ -23,10 +23,10 @@ public void run(BufferedReader in, boolean interactive)
 ## Part B: `Main`
 
 ```
-Usage: frierendb [--db <dir>] [--demo] [--eval]
+Usage: frierendb [--db <dir>] [--demo] [--eval] [--eval-out <file>]
 ```
 
-- `--db` default `./frieren-data`; `--demo` loads the sample data if the database has no tables; `--eval` runs the evaluation (implies `--demo`).
+- `--db` default `./frieren-data`; `--demo` loads the sample data if the database has no tables; `--eval` runs the evaluation (implies `--demo`); `--eval-out <file>` also saves each answer and every step as JSON lines.
 - The model is configured from the environment:
 
 | Variable | Meaning |
@@ -34,6 +34,7 @@ Usage: frierendb [--db <dir>] [--demo] [--eval]
 | `FRIEREN_LLM_MODEL` | required to enable `ask` |
 | `FRIEREN_LLM_BASE_URL` | default `https://api.openai.com/v1`; for Ollama use `http://localhost:11434/v1` |
 | `FRIEREN_LLM_API_KEY` | optional (omit for local servers) |
+| `FRIEREN_LLM_API` | `chat` (default) or `responses`, which OpenAI's GPT-6 models need for tool calls |
 
 - Without a model, SQL still works and `ask` explains how to configure one.
 - Argument errors print a message to stderr and exit with status 2.

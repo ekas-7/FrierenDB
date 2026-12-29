@@ -62,6 +62,7 @@ To enable `ask`, point the CLI at any OpenAI-compatible chat-completions endpoin
 export FRIEREN_LLM_MODEL=<model name>
 export FRIEREN_LLM_API_KEY=<key>                    # omit for local servers
 export FRIEREN_LLM_BASE_URL=http://localhost:11434/v1   # default: https://api.openai.com/v1
+export FRIEREN_LLM_API=responses                     # only for OpenAI models that need the Responses API
 ```
 
 `--eval` runs the 12 bundled questions against the configured model and reports execution accuracy. A query must return the reference result on the visible data and on two hidden variants of it, and the final answer must state the values, so hardcoded or lucky queries fail. No model acts as judge.
