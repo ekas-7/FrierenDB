@@ -1,0 +1,13 @@
+diff --git a/engine/src/main/java/dev/frierendb/engine/sql/Parser.java b/engine/src/main/java/dev/frierendb/engine/sql/Parser.java
+index a761a95..c7d343f 100644
+--- a/engine/src/main/java/dev/frierendb/engine/sql/Parser.java
++++ b/engine/src/main/java/dev/frierendb/engine/sql/Parser.java
+@@ -31,7 +31,7 @@ public final class Parser {
+             "select", "distinct", "from", "where", "group", "by", "having", "order", "limit",
+             "join", "inner", "left", "outer", "on", "as", "and", "or", "not", "is", "null", "in",
+             "like", "between", "asc", "desc", "insert", "into", "values", "update", "set", "delete",
+-            "create", "table", "drop", "if", "exists", "explain", "true", "false");
++            "create", "table", "drop", "if", "exists", "explain", "unique", "true", "false");
+ 
+     private final List<Token> tokens;
+     private int index;

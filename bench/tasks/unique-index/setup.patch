@@ -1,0 +1,12 @@
+diff --git a/engine/src/test/java/dev/frierendb/engine/sql/ParserTest.java b/engine/src/test/java/dev/frierendb/engine/sql/ParserTest.java
+index 4aeb85a..92f64e0 100644
+--- a/engine/src/test/java/dev/frierendb/engine/sql/ParserTest.java
++++ b/engine/src/test/java/dev/frierendb/engine/sql/ParserTest.java
+@@ -289,7 +289,6 @@ class ParserTest {
+         assertThrows(SqlException.class, () -> Parser.parse("create index i on t ()"));
+         SqlException multi = assertThrows(SqlException.class, () -> Parser.parse("create index i on t (a, b)"));
+         assertTrue(multi.getMessage().contains("exactly one column"));
+-        assertThrows(SqlException.class, () -> Parser.parse("create unique index i on t (a)"));
+         assertThrows(SqlException.class, () -> Parser.parse("drop index"));
+     }
+ 

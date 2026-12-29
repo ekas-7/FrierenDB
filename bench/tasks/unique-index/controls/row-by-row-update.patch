@@ -1,0 +1,22 @@
+diff --git a/engine/src/main/java/dev/frierendb/engine/exec/Executor.java b/engine/src/main/java/dev/frierendb/engine/exec/Executor.java
+index 83d9aa4..0c077bc 100644
+--- a/engine/src/main/java/dev/frierendb/engine/exec/Executor.java
++++ b/engine/src/main/java/dev/frierendb/engine/exec/Executor.java
+@@ -15,7 +15,6 @@ import java.util.HashSet;
+ import java.util.Iterator;
+ import java.util.List;
+ import java.util.Set;
+-import java.util.stream.Collectors;
+ 
+ /**
+  * Runs parsed statements against a catalog. Not thread-safe; callers serialise access. It never
+@@ -139,8 +138,8 @@ public final class Executor {
+             replacements.add(schema.conform(updated));
+         }
+         replacements.forEach(table::checkIndexable);
+-        table.checkUnique(matches.stream().map(Table.RowEntry::id).collect(Collectors.toSet()), replacements);
+         for (int i = 0; i < matches.size(); i++) {
++            table.checkUnique(Set.of(matches.get(i).id()), List.of(replacements.get(i)));
+             table.update(matches.get(i).id(), replacements.get(i));
+         }
+         return QueryResult.affected(matches.size());

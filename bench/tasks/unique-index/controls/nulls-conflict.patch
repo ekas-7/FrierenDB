@@ -1,0 +1,13 @@
+diff --git a/engine/src/main/java/dev/frierendb/engine/catalog/Table.java b/engine/src/main/java/dev/frierendb/engine/catalog/Table.java
+index b9a39df..1e6e88a 100644
+--- a/engine/src/main/java/dev/frierendb/engine/catalog/Table.java
++++ b/engine/src/main/java/dev/frierendb/engine/catalog/Table.java
+@@ -73,7 +73,7 @@ public final class Table {
+             Set<Value> keys = new HashSet<>();
+             for (Row row : added) {
+                 Value key = row.get(index.ordinal());
+-                if (!key.isNull() && (!keys.add(key) || !removed.containsAll(index.tree().find(key)))) {
++                if (!keys.add(key) || !key.isNull() && !removed.containsAll(index.tree().find(key))) {
+                     throw new UniqueViolationException(index.info(), key);
+                 }
+             }
