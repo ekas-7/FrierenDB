@@ -10,7 +10,7 @@
 
 ## Layers and counts
 
-At the time of writing, `mvn clean test` runs **361 tests**: 266 in the engine, 95 in the agent.
+At the time of writing, `mvn clean test` runs **365 tests**: 266 in the engine, 99 in the agent.
 
 | Layer | Test class | Tests | Style |
 |---|---|---|---|
@@ -72,7 +72,7 @@ mvn -pl engine -Dtest=ParserTest test           # one class
 - That the log is *efficient*. No benchmark exists for the log or for indexes.
 - Concurrency (single-threaded tests only).
 - Performance (no benchmarks are claimed or recorded).
-- Accuracy of any real LLM (the harness is validated, not a model).
+- Accuracy of any real LLM. Measured runs are in [`../results/README.md`](../results/README.md).
 - Compatibility with every OpenAI-compatible server (only the protocol shape is tested).
 
 ## Adding a test: checklist

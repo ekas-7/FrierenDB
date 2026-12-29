@@ -56,4 +56,4 @@ Two privilege levels exist and they never mix: **raw SQL typed by a human** runs
 
 ## Success criteria
 
-A reader can (a) build and test with one command, (b) type SQL into the CLI and get correct results, (c) point the CLI at any OpenAI-compatible endpoint and ask questions, (d) run `--eval` and read a pass/fail report, and (e) rebuild each layer from the build guide. What is *measured* is limited to tests passing (361 at the time of writing: 266 engine, 95 agent). Real-model accuracy is not measured.
+A reader can (a) build and test with one command, (b) type SQL into the CLI and get correct results, (c) point the CLI at any OpenAI-compatible endpoint and ask questions, (d) run `--eval` and read a pass/fail report, and (e) rebuild each layer from the build guide. What is *measured* is limited to tests passing (365 at the time of writing: 266 engine, 99 agent) and one [live model run](../results/README.md).

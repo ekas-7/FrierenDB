@@ -60,15 +60,15 @@ public final class EvalRunner {
         try {
             reference = reference(evalCase.goldSql());
         } catch (FrierenException e) {
-            return fail(evalCase, "reference query is broken: " + e.getMessage());
+            return fail(evalCase, null, "reference query is broken: " + e.getMessage());
         }
         AgentRun run = agent.ask(evalCase.question());
         if (run.status() != AgentRun.Status.ANSWERED) {
-            return fail(evalCase, "run ended as " + run.status() + ": " + run.answer());
+            return fail(evalCase, run, "run ended as " + run.status() + ": " + run.answer());
         }
         List<String> queries = run.successfulQueries();
         if (queries.isEmpty()) {
-            return fail(evalCase, "the agent answered without running a successful query");
+            return fail(evalCase, run, "the agent answered without running a successful query");
         }
         // Any query may be the one that answers the question: agents often run a sanity check afterwards.
         String problem = null;
@@ -79,15 +79,15 @@ public final class EvalRunner {
             }
         }
         if (problem != null) {
-            return fail(evalCase, problem + " (last query: " + queries.get(queries.size() - 1) + ")");
+            return fail(evalCase, run, problem + " (last query: " + queries.get(queries.size() - 1) + ")");
         }
         return AnswerChecker.missingValue(run.answer(), reference.visible())
-                .map(value -> fail(evalCase, "the query was right but the final answer does not state " + value))
-                .orElseGet(() -> new EvalReport.CaseResult(evalCase, true, ""));
+                .map(value -> fail(evalCase, run, "the query was right but the final answer does not state " + value))
+                .orElseGet(() -> new EvalReport.CaseResult(evalCase, true, "", run));
     }
 
-    private static EvalReport.CaseResult fail(EvalCase evalCase, String detail) {
-        return new EvalReport.CaseResult(evalCase, false, detail);
+    private static EvalReport.CaseResult fail(EvalCase evalCase, AgentRun run, String detail) {
+        return new EvalReport.CaseResult(evalCase, false, detail, run);
     }
 
     /** Reference results: one for the visible database, then one per variant in order. */

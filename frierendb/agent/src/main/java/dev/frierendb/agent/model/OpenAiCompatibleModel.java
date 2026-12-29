@@ -1,15 +1,10 @@
 package dev.frierendb.agent.model;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import java.io.IOException;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -35,43 +30,21 @@ public final class OpenAiCompatibleModel implements ChatModel {
         }
     }
 
-    private static final int MAX_ERROR_BODY_CHARS = 300;
-
     private final Config config;
-    private final HttpClient http;
+    private final ModelHttp http;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public OpenAiCompatibleModel(Config config) {
         this.config = config;
-        this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+        this.http = new ModelHttp(config);
     }
 
     @Override
     public ModelResponse chat(List<Message> messages, List<ToolSpec> tools) {
-        HttpRequest request = buildRequest(messages, tools);
-        HttpResponse<String> response;
-        try {
-            response = http.send(request, HttpResponse.BodyHandlers.ofString());
-        } catch (IOException e) {
-            throw new ModelException("Could not reach the model server: " + e.getClass().getSimpleName(), true, e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new ModelException("Interrupted while waiting for the model", false, e);
-        }
-        int status = response.statusCode();
-        if (status == 401 || status == 403) {
-            throw new ModelException("The model server rejected the credentials (HTTP " + status + ")", false);
-        }
-        if (status == 429 || status >= 500) {
-            throw new ModelException("The model server is unavailable or rate limiting (HTTP " + status + ")", true);
-        }
-        if (status != 200) {
-            throw new ModelException("The model server returned HTTP " + status + ": " + abbreviate(response.body()), false);
-        }
-        return parse(response.body());
+        return parse(http.post("/chat/completions", body(messages, tools)));
     }
 
-    private HttpRequest buildRequest(List<Message> messages, List<ToolSpec> tools) {
+    private ObjectNode body(List<Message> messages, List<ToolSpec> tools) {
         ObjectNode body = mapper.createObjectNode();
         body.put("model", config.model());
         body.put("temperature", 0);
@@ -80,14 +53,7 @@ public final class OpenAiCompatibleModel implements ChatModel {
             body.set("tools", toolsJson(tools));
             body.put("tool_choice", "auto");
         }
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(config.baseUrl().toString().replaceAll("/+$", "") + "/chat/completions"))
-                .timeout(config.requestTimeout())
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body.toString()));
-        if (config.apiKey() != null && !config.apiKey().isBlank()) {
-            builder.header("Authorization", "Bearer " + config.apiKey());
-        }
-        return builder.build();
+        return body;
     }
 
     private ArrayNode messagesJson(List<Message> messages) {
@@ -145,13 +111,7 @@ public final class OpenAiCompatibleModel implements ChatModel {
         return array;
     }
 
-    private ModelResponse parse(String body) {
-        JsonNode root;
-        try {
-            root = mapper.readTree(body);
-        } catch (JsonProcessingException e) {
-            throw new ModelException("The model server returned invalid JSON", false, e);
-        }
+    private ModelResponse parse(JsonNode root) {
         JsonNode message = root.path("choices").path(0).path("message");
         if (message.isMissingNode() || !message.isObject()) {
             throw new ModelException("The model server response has no choices[0].message", false);
@@ -168,31 +128,8 @@ public final class OpenAiCompatibleModel implements ChatModel {
             if (name.isEmpty() || id.isEmpty()) {
                 throw new ModelException("The model sent a tool call without an id or name", true);
             }
-            calls.add(new ToolCall(id, name, parseArguments(call.path("function").path("arguments"))));
+            calls.add(new ToolCall(id, name, ModelHttp.parseArguments(call.path("function").path("arguments"))));
         }
         return new ModelResponse.ToolRequest(text, calls);
-    }
-
-    private JsonNode parseArguments(JsonNode arguments) {
-        if (arguments.isObject()) {
-            return arguments;
-        }
-        if (!arguments.isTextual() || arguments.asText().isBlank()) {
-            return mapper.createObjectNode();
-        }
-        try {
-            JsonNode parsed = mapper.readTree(arguments.asText());
-            if (!parsed.isObject()) {
-                throw new ModelException("The model sent tool arguments that are not a JSON object", true);
-            }
-            return parsed;
-        } catch (JsonProcessingException e) {
-            throw new ModelException("The model sent malformed tool arguments", true, e);
-        }
-    }
-
-    private static String abbreviate(String text) {
-        String flat = text.replaceAll("\\s+", " ").trim();
-        return flat.length() <= MAX_ERROR_BODY_CHARS ? flat : flat.substring(0, MAX_ERROR_BODY_CHARS) + "...";
     }
 }

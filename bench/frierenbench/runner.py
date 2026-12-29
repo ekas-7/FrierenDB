@@ -8,8 +8,9 @@ import subprocess
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Callable
 
-from . import grading, tasks
+from . import agent, grading, tasks
 
 
 def make_workspace(task: tasks.Task, target: Path) -> None:
@@ -23,19 +24,14 @@ def make_workspace(task: tasks.Task, target: Path) -> None:
         subprocess.run(["git", *arguments], cwd=target, check=True)
 
 
-def run_trial(task: tasks.Task, command: str, label: str, out: Path, timeout_seconds: int) -> dict:
+def run_trial(task: tasks.Task, label: str, out: Path, work: Callable[[Path, Path], dict]) -> dict:
+    """Lets ``work`` change a fresh workspace, then grades it. ``work`` gets the workspace and trial folders."""
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
     trial = out / task.id / f"{label}-{stamp}"
     workspace = trial / "workspace"
     make_workspace(task, workspace)
-    environment = os.environ | {"TASK_FILE": str(workspace.resolve() / "TASK.md")}
     started = time.monotonic()
-    with open(trial / "transcript.log", "wb") as transcript:
-        try:
-            exit_code = subprocess.run(command, shell=True, cwd=workspace, env=environment, stdout=transcript,
-                                       stderr=subprocess.STDOUT, timeout=timeout_seconds).returncode
-        except subprocess.TimeoutExpired:
-            exit_code = None
+    details = work(workspace, trial)
     seconds = round(time.monotonic() - started, 1)
     subprocess.run(["git", "add", "-A"], cwd=workspace, check=True)
     diff = subprocess.run(["git", "diff", "--cached", "HEAD"], cwd=workspace, check=True, capture_output=True).stdout
@@ -43,10 +39,37 @@ def run_trial(task: tasks.Task, command: str, label: str, out: Path, timeout_sec
     grade = grading.grade(task, workspace)
     (trial / "grading.log").write_text(grade.log)
     result = {
-        "task": task.id, "agent": label, "started": stamp, "agent_seconds": seconds,
-        "agent_exit_code": exit_code, "agent_timed_out": exit_code is None, "reward": grade.reward,
-        "feature_passed": grade.feature_passed, "feature_total": grade.feature_total,
+        "task": task.id, "agent": label, "started": stamp, "agent_seconds": seconds, **details,
+        "reward": grade.reward, "feature_passed": grade.feature_passed, "feature_total": grade.feature_total,
         "failed_feature_tests": grade.missing, "regressions": grade.broken,
     }
     (trial / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     return result
+
+
+def command_agent(command: str, timeout_seconds: int) -> Callable[[Path, Path], dict]:
+    """Any command-line agent, run on this machine with the user's own permissions."""
+    def work(workspace: Path, trial: Path) -> dict:
+        environment = os.environ | {"TASK_FILE": str(workspace.resolve() / "TASK.md")}
+        with open(trial / "transcript.log", "wb") as transcript:
+            try:
+                exit_code = subprocess.run(command, shell=True, cwd=workspace, env=environment, stdout=transcript,
+                                           stderr=subprocess.STDOUT, timeout=timeout_seconds).returncode
+            except subprocess.TimeoutExpired:
+                exit_code = None
+        return {"outcome": "time limit" if exit_code is None else f"exit code {exit_code}"}
+    return work
+
+
+def built_in_agent(task: tasks.Task, model: str, effort: str, limits: agent.Limits,
+                   base_url: str) -> Callable[[Path, Path], dict]:
+    def work(workspace: Path, trial: Path) -> dict:
+        send = agent.client(base_url, f"{task.id}/{trial.name}")
+        with open(trial / "transcript.jsonl", "w") as transcript, agent.Container(workspace) as machine:
+            def log(entry: dict) -> None:
+                transcript.write(json.dumps(entry, ensure_ascii=False) + "\n")
+                transcript.flush()
+            result = agent.solve(machine, send, task.instruction, model, effort, limits, log)
+            machine.copy_sources_back()
+        return {"model": model, "effort": effort, **result}
+    return work
