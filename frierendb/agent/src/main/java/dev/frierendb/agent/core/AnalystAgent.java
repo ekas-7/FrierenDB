@@ -67,7 +67,7 @@ public final class AnalystAgent {
                     return finish(question, AgentRun.Status.ANSWERED, answer.text(), trace, start);
                 }
                 case ModelResponse.ToolRequest request -> {
-                    messages.add(new Message.AssistantMessage(request.text(), request.calls()));
+                    messages.add(new Message.AssistantMessage(request.text(), request.calls(), request.providerState()));
                     runTools(request.calls(), step, messages, trace);
                 }
             }
