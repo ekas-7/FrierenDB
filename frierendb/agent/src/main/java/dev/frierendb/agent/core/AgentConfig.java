@@ -21,6 +21,12 @@ public record AgentConfig(
         }
     }
 
+    /** The same limits with a different deadline, for runs that wait on a provider's rate limit. */
+    public AgentConfig withMaxRunTime(Duration limit) {
+        return new AgentConfig(maxSteps, maxToolCallsPerStep, limit, modelRetries, retryBackoff, queryOptions,
+                maxToolOutputChars, maxQuestionChars);
+    }
+
     public static AgentConfig defaults() {
         return new AgentConfig(8, 4, Duration.ofSeconds(120), 2, Duration.ofMillis(500),
                 QueryOptions.bounded(50, Duration.ofSeconds(10)), 6000, 2000);

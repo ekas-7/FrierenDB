@@ -249,6 +249,16 @@ class EvalRunnerTest {
     }
 
     @Test
+    void transcriptsRecordTheAnswerAndEveryStep() throws java.io.IOException {
+        String line = run(fixedQuery("SELECT COUNT(*) FROM students"), cases.subList(0, 1)).transcripts();
+        var json = new com.fasterxml.jackson.databind.ObjectMapper().readTree(line);
+
+        assertTrue(json.get("passed").asBoolean());
+        assertTrue(json.get("answer").asText().contains("20"));
+        assertEquals("run_query", json.get("trace").get(1).get("name").asText());
+    }
+
+    @Test
     void listingManyGuessesAsColumnsIsRejected() {
         String guesses = "SELECT COUNT(*), COUNT(gpa), COUNT(major), MAX(sid), MIN(sid) FROM students";
 
