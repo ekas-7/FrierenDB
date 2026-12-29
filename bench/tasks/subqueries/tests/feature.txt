@@ -1,0 +1,26 @@
+dev.frierendb.engine.SubqueryTest.aCorrelatedValueFailsOnlyIfSomeRowGetsTwoValues
+dev.frierendb.engine.SubqueryTest.aScalarSubqueryIsAValue
+dev.frierendb.engine.SubqueryTest.aSubqueryMayUseEveryClause
+dev.frierendb.engine.SubqueryTest.aggregatesInsideASubqueryDoNotAggregateTheOuterQuery
+dev.frierendb.engine.SubqueryTest.anIndependentSubqueryRunsOnce
+dev.frierendb.engine.SubqueryTest.correlatedSubqueriesSeeTheEnclosingRow
+dev.frierendb.engine.SubqueryTest.correlationReachesThroughAnIntermediateQuery
+dev.frierendb.engine.SubqueryTest.existsIsNeverNull
+dev.frierendb.engine.SubqueryTest.explainPlansWithoutRunning
+dev.frierendb.engine.SubqueryTest.groupedQueriesExposeTheirGroupColumnsOnly
+dev.frierendb.engine.SubqueryTest.inFiltersByTheReturnedValues
+dev.frierendb.engine.SubqueryTest.indexesDoNotChangeResults
+dev.frierendb.engine.SubqueryTest.membershipFollowsThreeValuedLogic(String, String, String, String)[1]
+dev.frierendb.engine.SubqueryTest.membershipFollowsThreeValuedLogic(String, String, String, String)[2]
+dev.frierendb.engine.SubqueryTest.membershipFollowsThreeValuedLogic(String, String, String, String)[3]
+dev.frierendb.engine.SubqueryTest.membershipFollowsThreeValuedLogic(String, String, String, String)[4]
+dev.frierendb.engine.SubqueryTest.membershipFollowsThreeValuedLogic(String, String, String, String)[5]
+dev.frierendb.engine.SubqueryTest.membershipFollowsThreeValuedLogic(String, String, String, String)[6]
+dev.frierendb.engine.SubqueryTest.membershipFollowsThreeValuedLogic(String, String, String, String)[7]
+dev.frierendb.engine.SubqueryTest.randomCorrelatedMembershipMatchesAnOracle
+dev.frierendb.engine.SubqueryTest.subqueriesWorkInJoinConditionsAndOrderBy
+dev.frierendb.engine.SubqueryTest.theInnermostNameWinsAndUnknownNamesFail
+dev.frierendb.engine.SubqueryTest.theIntermediateRowLimitCoversSubqueries
+dev.frierendb.engine.SubqueryTest.theResultRowLimitDoesNotCutSubqueries
+dev.frierendb.engine.SubqueryTest.theTimeLimitCoversSubqueries
+dev.frierendb.engine.SubqueryTest.writesSeeTheDataFromBeforeTheStatement

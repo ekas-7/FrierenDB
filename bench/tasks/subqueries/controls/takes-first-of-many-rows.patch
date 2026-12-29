@@ -1,0 +1,13 @@
+diff --git a/engine/src/main/java/dev/frierendb/engine/exec/ExpressionCompiler.java b/engine/src/main/java/dev/frierendb/engine/exec/ExpressionCompiler.java
+index f84475e..f6e4285 100644
+--- a/engine/src/main/java/dev/frierendb/engine/exec/ExpressionCompiler.java
++++ b/engine/src/main/java/dev/frierendb/engine/exec/ExpressionCompiler.java
+@@ -176,7 +176,7 @@ final class ExpressionCompiler {
+     }
+ 
+     private RowFunction scalarSubquery(Expr.ScalarSubquery s) {
+-        Subquery query = subquery(s.query(), 2);
++        Subquery query = subquery(s.query(), 1);
+         query.requireOneColumn();
+         return row -> {
+             List<Row> rows = query.rowsFor(row);

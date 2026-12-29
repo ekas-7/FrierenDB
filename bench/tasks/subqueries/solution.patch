@@ -1,0 +1,465 @@
+diff --git a/engine/src/main/java/dev/frierendb/engine/exec/ExecutionContext.java b/engine/src/main/java/dev/frierendb/engine/exec/ExecutionContext.java
+index 2aac07b..766c6d9 100644
+--- a/engine/src/main/java/dev/frierendb/engine/exec/ExecutionContext.java
++++ b/engine/src/main/java/dev/frierendb/engine/exec/ExecutionContext.java
+@@ -36,6 +36,15 @@ final class ExecutionContext {
+         }
+     }
+ 
++    long materialized() {
++        return materialized;
++    }
++
++    /** Gives back the budget of rows that are no longer held, such as those of a finished subquery run. */
++    void releaseTo(long rows) {
++        materialized = rows;
++    }
++
+     void materialize(long rows) {
+         materialized += rows;
+         if (materialized > maxMaterializedRows) {
+diff --git a/engine/src/main/java/dev/frierendb/engine/exec/Executor.java b/engine/src/main/java/dev/frierendb/engine/exec/Executor.java
+index 3e7ba81..26d89b5 100644
+--- a/engine/src/main/java/dev/frierendb/engine/exec/Executor.java
++++ b/engine/src/main/java/dev/frierendb/engine/exec/Executor.java
+@@ -53,7 +53,7 @@ public final class Executor {
+     }
+ 
+     private QueryResult select(Statement.Select select, QueryOptions options, ExecutionContext context) {
+-        PlanNode plan = planner.plan(select);
++        PlanNode plan = planner.plan(select, context);
+         Iterator<Row> rows = plan.execute(context);
+         List<Row> collected = new ArrayList<>();
+         while (rows.hasNext() && collected.size() < options.maxRows()) {
+@@ -64,7 +64,7 @@ public final class Executor {
+     }
+ 
+     private QueryResult explain(Statement.Explain explain) {
+-        List<Row> lines = planner.plan(explain.select()).explain().stream()
++        List<Row> lines = planner.plan(explain.select(), ExecutionContext.unlimited()).explain().stream()
+                 .map(line -> Row.of(Value.of(line)))
+                 .toList();
+         return QueryResult.rows(List.of("plan"), lines, false);
+@@ -115,7 +115,7 @@ public final class Executor {
+     private QueryResult update(Statement.Update update, ExecutionContext context) {
+         Table table = catalog.table(update.table());
+         Schema schema = table.schema();
+-        ExpressionCompiler compiler = new ExpressionCompiler(tableSchema(table), null);
++        ExpressionCompiler compiler = new ExpressionCompiler(tableSchema(table), null, topLevel(context));
+         int[] targets = new int[update.assignments().size()];
+         List<RowFunction> values = new ArrayList<>();
+         Set<Integer> seen = new HashSet<>();
+@@ -145,7 +145,7 @@ public final class Executor {
+ 
+     private QueryResult delete(Statement.Delete delete, ExecutionContext context) {
+         Table table = catalog.table(delete.table());
+-        ExpressionCompiler compiler = new ExpressionCompiler(tableSchema(table), null);
++        ExpressionCompiler compiler = new ExpressionCompiler(tableSchema(table), null, topLevel(context));
+         List<Table.RowEntry> matches = matching(table, delete.where(), compiler, context);
+         for (Table.RowEntry entry : matches) {
+             table.delete(entry.id());
+@@ -172,6 +172,10 @@ public final class Executor {
+         return matches;
+     }
+ 
++    private QueryScope topLevel(ExecutionContext context) {
++        return new QueryScope(planner, context, null, null);
++    }
++
+     private static RowSchema tableSchema(Table table) {
+         return new RowSchema(table.schema().columns().stream()
+                 .map(c -> new RowSchema.Binding(table.name(), c.name()))
+diff --git a/engine/src/main/java/dev/frierendb/engine/exec/ExpressionCompiler.java b/engine/src/main/java/dev/frierendb/engine/exec/ExpressionCompiler.java
+index 11ba16e..f84475e 100644
+--- a/engine/src/main/java/dev/frierendb/engine/exec/ExpressionCompiler.java
++++ b/engine/src/main/java/dev/frierendb/engine/exec/ExpressionCompiler.java
+@@ -5,6 +5,7 @@ import dev.frierendb.engine.sql.Expr;
+ import dev.frierendb.engine.sql.Expr.BinaryOp;
+ import dev.frierendb.engine.sql.ExprFormatter;
+ import dev.frierendb.engine.sql.SqlException;
++import dev.frierendb.engine.sql.Statement.Select;
+ import dev.frierendb.engine.types.Value;
+ import java.math.BigDecimal;
+ import java.math.RoundingMode;
+@@ -19,13 +20,28 @@ final class ExpressionCompiler {
+ 
+     private final RowSchema input;
+     private final GroupScope group;
++    private final QueryScope scope;
+ 
++    /** For expressions that cannot contain subqueries. */
+     ExpressionCompiler(RowSchema input, GroupScope group) {
++        this(input, group, null);
++    }
++
++    ExpressionCompiler(RowSchema input, GroupScope group, QueryScope scope) {
+         this.input = input;
+         this.group = group;
++        this.scope = scope;
+     }
+ 
+     RowFunction compile(Expr expr) {
++        // The innermost query that has the column wins; only then look outwards.
++        if (expr instanceof Expr.ColumnRef c && scope != null && scope.outer() != null
++                && !input.hasTable(c.table()) && input.find(c.table(), c.column()).isEmpty()) {
++            RowFunction outer = scope.outer().compile(c);
++            QueryScope.OuterRow outerRow = scope.outerRow();
++            outerRow.used = true;
++            return row -> outer.apply(outerRow.row);
++        }
+         if (group != null) {
+             OptionalInt groupPosition = group.positionOfGroupExpression(expr, input);
+             if (groupPosition.isPresent()) {
+@@ -35,7 +51,7 @@ final class ExpressionCompiler {
+             if (expr instanceof Expr.Aggregate aggregate) {
+                 RowFunction argument = aggregate.argument() == null
+                         ? null
+-                        : new ExpressionCompiler(input, null).compile(aggregate.argument());
++                        : new ExpressionCompiler(input, null, scope).compile(aggregate.argument());
+                 int position = group.positionOfAggregate(aggregate, argument);
+                 return row -> row.get(position);
+             }
+@@ -63,6 +79,12 @@ final class ExpressionCompiler {
+                 yield row -> Value.of(operand.apply(row).isNull() != negated);
+             }
+             case Expr.InList in -> inList(in);
++            case Expr.InSubquery in -> inSubquery(in);
++            case Expr.Exists e -> {
++                Subquery query = subquery(e.query(), 1);
++                yield row -> Value.of(!query.rowsFor(row).isEmpty());
++            }
++            case Expr.ScalarSubquery s -> scalarSubquery(s);
+             case Expr.Aggregate a -> throw new IllegalStateException("handled above: " + a);
+             case Expr.Call call -> call(call);
+         };
+@@ -146,6 +168,46 @@ final class ExpressionCompiler {
+         };
+     }
+ 
++    private Subquery subquery(Select query, int maxRows) {
++        if (scope == null) {
++            throw new SqlException("Subqueries are not allowed here");
++        }
++        return new Subquery(query, this, scope, maxRows);
++    }
++
++    private RowFunction scalarSubquery(Expr.ScalarSubquery s) {
++        Subquery query = subquery(s.query(), 2);
++        query.requireOneColumn();
++        return row -> {
++            List<Row> rows = query.rowsFor(row);
++            if (rows.size() > 1) {
++                throw new SqlException("A subquery used as a value returned more than one row");
++            }
++            return rows.isEmpty() ? Value.NULL : rows.get(0).get(0);
++        };
++    }
++
++    private RowFunction inSubquery(Expr.InSubquery in) {
++        RowFunction operand = compile(in.operand());
++        Subquery query = subquery(in.query(), Integer.MAX_VALUE);
++        query.requireOneColumn();
++        boolean negated = in.negated();
++        ExecutionContext context = scope.context();
++        return row -> {
++            Value v = operand.apply(row);
++            boolean unknown = false;
++            for (Row candidate : query.rowsFor(row)) {
++                context.tick();
++                Value eq = SqlValues.compare(BinaryOp.EQ, v, candidate.get(0));
++                if (SqlValues.isTrue(eq)) {
++                    return Value.of(!negated);
++                }
++                unknown |= eq.isNull();
++            }
++            return unknown ? Value.NULL : Value.of(negated);
++        };
++    }
++
+     private RowFunction call(Expr.Call call) {
+         List<RowFunction> args = call.arguments().stream().map(this::compile).toList();
+         return switch (call.function()) {
+diff --git a/engine/src/main/java/dev/frierendb/engine/exec/GroupScope.java b/engine/src/main/java/dev/frierendb/engine/exec/GroupScope.java
+index b1692c1..5c3013b 100644
+--- a/engine/src/main/java/dev/frierendb/engine/exec/GroupScope.java
++++ b/engine/src/main/java/dev/frierendb/engine/exec/GroupScope.java
+@@ -22,7 +22,7 @@ final class GroupScope {
+         this.groupInputIndex = new int[groupExprs.size()];
+         for (int i = 0; i < groupInputIndex.length; i++) {
+             groupInputIndex[i] = groupExprs.get(i) instanceof Expr.ColumnRef c
+-                    ? input.resolve(c.table(), c.column())
++                    ? input.find(c.table(), c.column()).orElse(-1) // -1: a column of an enclosing query
+                     : -1;
+         }
+     }
+diff --git a/engine/src/main/java/dev/frierendb/engine/exec/IndexSelection.java b/engine/src/main/java/dev/frierendb/engine/exec/IndexSelection.java
+index 11e2d1e..40ee32b 100644
+--- a/engine/src/main/java/dev/frierendb/engine/exec/IndexSelection.java
++++ b/engine/src/main/java/dev/frierendb/engine/exec/IndexSelection.java
+@@ -203,6 +203,9 @@ final class IndexSelection {
+             case Expr.Binary b -> isConstant(b.left()) && isConstant(b.right());
+             case Expr.IsNull n -> isConstant(n.operand());
+             case Expr.InList in -> isConstant(in.operand()) && in.items().stream().allMatch(IndexSelection::isConstant);
++            case Expr.InSubquery in -> false;
++            case Expr.Exists e -> false;
++            case Expr.ScalarSubquery s -> false;
+             case Expr.Call c -> c.arguments().stream().allMatch(IndexSelection::isConstant);
+         };
+     }
+diff --git a/engine/src/main/java/dev/frierendb/engine/exec/Planner.java b/engine/src/main/java/dev/frierendb/engine/exec/Planner.java
+index d3c1229..9b80e3d 100644
+--- a/engine/src/main/java/dev/frierendb/engine/exec/Planner.java
++++ b/engine/src/main/java/dev/frierendb/engine/exec/Planner.java
+@@ -35,7 +35,12 @@ final class Planner {
+         this.catalog = catalog;
+     }
+ 
+-    PlanNode plan(Select select) {
++    PlanNode plan(Select select, ExecutionContext context) {
++        return plan(select, new QueryScope(this, context, null, null));
++    }
++
++    /** Plans a SELECT that may refer to columns of the queries enclosing it. */
++    PlanNode plan(Select select, QueryScope scope) {
+         Set<String> aliases = new HashSet<>();
+         PlanNodes.Scan first = scan(select.from(), aliases);
+         List<PlanNode> others = new ArrayList<>();
+@@ -46,7 +51,7 @@ final class Planner {
+         for (PlanNode other : others) {
+             combined = combined.concat(other.schema());
+         }
+-        RowFunction predicate = select.where() == null ? null : new ExpressionCompiler(combined, null).compile(select.where());
++        RowFunction predicate = select.where() == null ? null : new ExpressionCompiler(combined, null, scope).compile(select.where());
+ 
+         // Only the FROM table is narrowed by an index: restricting it can never drop a row the
+         // WHERE clause would keep, even when LEFT JOINs follow, and the full WHERE is rechecked below.
+@@ -57,7 +62,7 @@ final class Planner {
+                     .orElse(first);
+         }
+         for (int i = 0; i < others.size(); i++) {
+-            node = join(node, others.get(i), select.joins().get(i));
++            node = join(node, others.get(i), select.joins().get(i), scope);
+         }
+         RowSchema base = node.schema();
+         if (predicate != null) {
+@@ -70,8 +75,8 @@ final class Planner {
+         }
+         List<Output> outputs = expandSelectList(select.items(), base, aggregated);
+ 
+-        GroupScope scope = aggregated ? new GroupScope(select.groupBy(), base) : null;
+-        ExpressionCompiler compiler = new ExpressionCompiler(base, scope);
++        GroupScope groups = aggregated ? new GroupScope(select.groupBy(), base) : null;
++        ExpressionCompiler compiler = new ExpressionCompiler(base, groups, scope);
+         List<RowFunction> projected = new ArrayList<>();
+         for (Output output : outputs) {
+             projected.add(compiler.compile(output.expr()));
+@@ -89,11 +94,11 @@ final class Planner {
+ 
+         if (aggregated) {
+             List<RowFunction> groupFns = new ArrayList<>();
+-            ExpressionCompiler plain = new ExpressionCompiler(base, null);
++            ExpressionCompiler plain = new ExpressionCompiler(base, null, scope);
+             for (Expr groupExpr : select.groupBy()) {
+                 groupFns.add(plain.compile(groupExpr));
+             }
+-            node = aggregate(node, select.groupBy(), groupFns, scope);
++            node = aggregate(node, select.groupBy(), groupFns, groups);
+             if (having != null) {
+                 node = new PlanNodes.Filter(node, having, ExprFormatter.format(select.having()), "HAVING condition");
+             }
+@@ -137,9 +142,9 @@ final class Planner {
+         return new PlanNodes.Scan(table, alias);
+     }
+ 
+-    private PlanNode join(PlanNode left, PlanNode right, Join join) {
++    private PlanNode join(PlanNode left, PlanNode right, Join join, QueryScope scope) {
+         RowSchema combined = left.schema().concat(right.schema());
+-        RowFunction condition = new ExpressionCompiler(combined, null).compile(join.on());
++        RowFunction condition = new ExpressionCompiler(combined, null, scope).compile(join.on());
+         List<Integer> leftKeys = new ArrayList<>();
+         List<Integer> rightKeys = new ArrayList<>();
+         for (Expr conjunct : IndexSelection.conjuncts(join.on())) {
+@@ -249,6 +254,10 @@ final class Planner {
+             case Expr.Binary b -> containsAggregate(b.left()) || containsAggregate(b.right());
+             case Expr.IsNull n -> containsAggregate(n.operand());
+             case Expr.InList in -> containsAggregate(in.operand()) || in.items().stream().anyMatch(Planner::containsAggregate);
++            // Aggregates inside a subquery belong to the subquery.
++            case Expr.InSubquery in -> containsAggregate(in.operand());
++            case Expr.Exists e -> false;
++            case Expr.ScalarSubquery s -> false;
+             case Expr.Call c -> c.arguments().stream().anyMatch(Planner::containsAggregate);
+         };
+     }
+diff --git a/engine/src/main/java/dev/frierendb/engine/exec/QueryScope.java b/engine/src/main/java/dev/frierendb/engine/exec/QueryScope.java
+new file mode 100644
+index 0000000..52a1296
+--- /dev/null
++++ b/engine/src/main/java/dev/frierendb/engine/exec/QueryScope.java
+@@ -0,0 +1,18 @@
++package dev.frierendb.engine.exec;
++
++import dev.frierendb.engine.schema.Row;
++
++/**
++ * What a query needs to compile its subqueries, and how it reaches the query around it.
++ *
++ * @param outer compiler of the enclosing query, or null at the top level
++ * @param outerRow the enclosing query's row that this query is being evaluated for
++ */
++record QueryScope(Planner planner, ExecutionContext context, ExpressionCompiler outer, OuterRow outerRow) {
++
++    static final class OuterRow {
++        Row row;
++        /** Set at compile time if the subquery, or one nested in it, reads a column of an enclosing query. */
++        boolean used;
++    }
++}
+diff --git a/engine/src/main/java/dev/frierendb/engine/exec/RowSchema.java b/engine/src/main/java/dev/frierendb/engine/exec/RowSchema.java
+index c2911f6..e01ea3b 100644
+--- a/engine/src/main/java/dev/frierendb/engine/exec/RowSchema.java
++++ b/engine/src/main/java/dev/frierendb/engine/exec/RowSchema.java
+@@ -44,6 +44,11 @@ record RowSchema(List<Binding> bindings) {
+         return found < 0 ? OptionalInt.empty() : OptionalInt.of(found);
+     }
+ 
++    /** True if a table goes by this name here; false for null, the qualifier of an unqualified column. */
++    boolean hasTable(String table) {
++        return table != null && bindings.stream().anyMatch(b -> table.equalsIgnoreCase(b.table()));
++    }
++
+     int resolve(String table, String column) {
+         return find(table, column).orElseThrow(
+                 () -> new SqlException("Unknown column: " + qualified(table, column)));
+diff --git a/engine/src/main/java/dev/frierendb/engine/exec/Subquery.java b/engine/src/main/java/dev/frierendb/engine/exec/Subquery.java
+new file mode 100644
+index 0000000..2560504
+--- /dev/null
++++ b/engine/src/main/java/dev/frierendb/engine/exec/Subquery.java
+@@ -0,0 +1,51 @@
++package dev.frierendb.engine.exec;
++
++import dev.frierendb.engine.schema.Row;
++import dev.frierendb.engine.sql.SqlException;
++import dev.frierendb.engine.sql.Statement.Select;
++import java.util.ArrayList;
++import java.util.Iterator;
++import java.util.List;
++
++/** A planned subquery. If it does not depend on the enclosing row it runs once and its rows are kept. */
++final class Subquery {
++
++    private final PlanNode plan;
++    private final ExecutionContext context;
++    private final QueryScope.OuterRow outerRow;
++    private final int maxRows;
++    private List<Row> kept;
++
++    /** @param maxRows how many rows the caller needs at most, so EXISTS can stop at the first */
++    Subquery(Select query, ExpressionCompiler outer, QueryScope scope, int maxRows) {
++        this.context = scope.context();
++        this.outerRow = new QueryScope.OuterRow();
++        this.plan = scope.planner().plan(query, new QueryScope(scope.planner(), context, outer, outerRow));
++        this.maxRows = maxRows;
++    }
++
++    void requireOneColumn() {
++        if (plan.schema().size() != 1) {
++            throw new SqlException("A subquery used as a value must return one column but returns " + plan.schema().size());
++        }
++    }
++
++    List<Row> rowsFor(Row row) {
++        if (kept != null) {
++            return kept;
++        }
++        outerRow.row = row;
++        long before = context.materialized();
++        List<Row> rows = new ArrayList<>();
++        for (Iterator<Row> it = plan.execute(context); rows.size() < maxRows && it.hasNext(); ) {
++            context.materialize(1);
++            rows.add(it.next());
++        }
++        context.releaseTo(before);
++        if (!outerRow.used) {
++            context.materialize(rows.size());
++            kept = rows;
++        }
++        return rows;
++    }
++}
+diff --git a/engine/src/main/java/dev/frierendb/engine/sql/Expr.java b/engine/src/main/java/dev/frierendb/engine/sql/Expr.java
+index 6680911..cd4667c 100644
+--- a/engine/src/main/java/dev/frierendb/engine/sql/Expr.java
++++ b/engine/src/main/java/dev/frierendb/engine/sql/Expr.java
+@@ -53,6 +53,14 @@ public sealed interface Expr {
+         }
+     }
+ 
++    /** {@code operand [NOT] IN (SELECT ...)}. */
++    record InSubquery(Expr operand, Statement.Select query, boolean negated) implements Expr {}
++
++    record Exists(Statement.Select query) implements Expr {}
++
++    /** A SELECT used as a value: NULL if it returns no row, an error if it returns more than one. */
++    record ScalarSubquery(Statement.Select query) implements Expr {}
++
+     /** {@code argument} is null for COUNT(*). */
+     record Aggregate(AggregateFunction function, Expr argument, boolean distinct) implements Expr {}
+ 
+diff --git a/engine/src/main/java/dev/frierendb/engine/sql/ExprFormatter.java b/engine/src/main/java/dev/frierendb/engine/sql/ExprFormatter.java
+index a930d9c..a878814 100644
+--- a/engine/src/main/java/dev/frierendb/engine/sql/ExprFormatter.java
++++ b/engine/src/main/java/dev/frierendb/engine/sql/ExprFormatter.java
+@@ -18,6 +18,9 @@ public final class ExprFormatter {
+             case Expr.IsNull n -> format(n.operand()) + (n.negated() ? " IS NOT NULL" : " IS NULL");
+             case Expr.InList i -> format(i.operand()) + (i.negated() ? " NOT IN (" : " IN (")
+                     + i.items().stream().map(ExprFormatter::format).collect(Collectors.joining(", ")) + ")";
++            case Expr.InSubquery i -> format(i.operand()) + (i.negated() ? " NOT IN (subquery)" : " IN (subquery)");
++            case Expr.Exists e -> "EXISTS (subquery)";
++            case Expr.ScalarSubquery s -> "(subquery)";
+             case Expr.Aggregate a -> a.function() + "("
+                     + (a.distinct() ? "DISTINCT " : "")
+                     + (a.argument() == null ? "*" : format(a.argument())) + ")";
+diff --git a/engine/src/main/java/dev/frierendb/engine/sql/Parser.java b/engine/src/main/java/dev/frierendb/engine/sql/Parser.java
+index dd00232..b2e29e2 100644
+--- a/engine/src/main/java/dev/frierendb/engine/sql/Parser.java
++++ b/engine/src/main/java/dev/frierendb/engine/sql/Parser.java
+@@ -401,6 +401,11 @@ public final class Parser {
+             result = new Expr.Binary(BinaryOp.LIKE, left, additive());
+         } else if (acceptKeyword("in")) {
+             expectSymbol("(");
++            if (acceptKeyword("select")) {
++                Select query = select();
++                expectSymbol(")");
++                return new Expr.InSubquery(left, query, negated);
++            }
+             List<Expr> items = new ArrayList<>();
+             do {
+                 items.add(expression());
+@@ -478,6 +483,11 @@ public final class Parser {
+             case SYMBOL -> {
+                 if (t.text().equals("(")) {
+                     next();
++                    if (acceptKeyword("select")) {
++                        Select query = select();
++                        expectSymbol(")");
++                        return new Expr.ScalarSubquery(query);
++                    }
+                     Expr inner = expression();
+                     expectSymbol(")");
+                     return inner;
+@@ -508,6 +518,14 @@ public final class Parser {
+                     next();
+                     return new Expr.Literal(Value.NULL);
+                 }
++                case "exists" -> {
++                    next();
++                    expectSymbol("(");
++                    expectKeyword("select");
++                    Select query = select();
++                    expectSymbol(")");
++                    return new Expr.Exists(query);
++                }
+                 default -> { }
+             }
+             if (isSymbol(peek(1), "(")) {
