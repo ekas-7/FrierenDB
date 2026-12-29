@@ -1,0 +1,787 @@
+diff --git a/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java b/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java
+index bfda137..7d6e14e 100644
+--- a/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java
++++ b/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java
+@@ -1,29 +1,10 @@
+ package dev.frierendb.engine.storage;
+ 
+-import java.nio.file.Files;
+ import java.nio.file.Path;
+-import java.util.HashMap;
+-import java.util.HashSet;
+-import java.util.List;
+-import java.util.Map;
+-import java.util.Set;
+ 
+ /**
+  * Brings the page files in a database directory to the state of the last committed transaction,
+  * using the write-ahead log. It runs before any page file is opened.
+- *
+- * <ol>
+- *   <li><b>Redo.</b> The after-image of every UPDATE belonging to a committed transaction is written
+- *       back in log order, so changes that were committed but never reached the data files return.</li>
+- *   <li><b>Undo.</b> Transactions with no COMMIT or ABORT record were cut off by the crash. Their
+- *       before-images are written back, newest record first, and pages they allocated are cut off the
+- *       end of the file; this removes changes that were evicted to disk before the crash.</li>
+- *   <li>The files are synced and the log is emptied.</li>
+- * </ol>
+- * Transactions that ended with ABORT are skipped: their undo was completed and synced before the
+- * ABORT record was written. Recovery is idempotent, so a crash during recovery is repaired by
+- * running it again. The correctness argument relies on transactions never overlapping, which the
+- * buffer pool guarantees.
+  */
+ public final class Recovery {
+ 
+@@ -48,88 +29,7 @@ public final class Recovery {
+             return new Report(0, 0, 0, 0, contents.tornTail());
+         }
+ 
+-        Set<Long> committed = new HashSet<>();
+-        Set<Long> aborted = new HashSet<>();
+-        Set<Long> seen = new HashSet<>();
+-        for (Wal.LogRecord record : contents.records()) {
+-            seen.add(record.txId());
+-            if (record.type() == Wal.Type.COMMIT) {
+-                committed.add(record.txId());
+-            } else if (record.type() == Wal.Type.ABORT) {
+-                aborted.add(record.txId());
+-            }
+-        }
+-        Set<Long> unfinished = new HashSet<>(seen);
+-        unfinished.removeAll(committed);
+-        unfinished.removeAll(aborted);
+-
+-        Map<String, PageFile> files = new HashMap<>();
+-        int redone = 0;
+-        int undone = 0;
+-        try {
+-            for (Wal.LogRecord record : contents.records()) {
+-                if (record.type() == Wal.Type.UPDATE && committed.contains(record.txId())) {
+-                    PageFile file = open(dir, files, record.file());
+-                    if (file != null) {
+-                        put(file, record.pageId(), record.after());
+-                        redone++;
+-                    }
+-                }
+-            }
+-            List<Wal.LogRecord> all = contents.records();
+-            for (int i = all.size() - 1; i >= 0; i--) {
+-                Wal.LogRecord record = all.get(i);
+-                if (record.type() != Wal.Type.UPDATE || !unfinished.contains(record.txId())) {
+-                    continue;
+-                }
+-                PageFile file = open(dir, files, record.file());
+-                if (file == null) {
+-                    continue;
+-                }
+-                if (record.before() == null) {
+-                    if (record.pageId() < file.pageCount()) {
+-                        file.truncate(record.pageId());
+-                    }
+-                } else {
+-                    put(file, record.pageId(), record.before());
+-                }
+-                undone++;
+-            }
+-            for (PageFile file : files.values()) {
+-                file.sync();
+-            }
+-        } finally {
+-            for (PageFile file : files.values()) {
+-                file.close();
+-            }
+-        }
+-        emptyLog(logPath);
+-        return new Report(committed.size(), unfinished.size(), redone, undone, contents.tornTail());
+-    }
+-
+-    private static PageFile open(Path dir, Map<String, PageFile> files, String name) {
+-        PageFile existing = files.get(name);
+-        if (existing != null) {
+-            return existing;
+-        }
+-        if (!name.equals(Path.of(name).getFileName().toString())) {
+-            throw new StorageException("Write-ahead log names a file outside the database directory: " + name);
+-        }
+-        Path path = dir.resolve(name);
+-        if (!Files.exists(path)) {
+-            return null;
+-        }
+-        PageFile file = PageFile.open(path);
+-        files.put(name, file);
+-        return file;
+-    }
+-
+-    /** Writes a page, growing the file with zero pages first if the log refers to a page beyond its end. */
+-    private static void put(PageFile file, int pageId, byte[] bytes) {
+-        while (file.pageCount() < pageId) {
+-            file.allocate();
+-        }
+-        file.write(pageId, bytes);
++        throw new StorageException("The database was not closed cleanly and crash recovery is not implemented");
+     }
+ 
+     private static void emptyLog(Path logPath) {
+diff --git a/engine/src/test/java/dev/frierendb/engine/CrashRecoveryTest.java b/engine/src/test/java/dev/frierendb/engine/CrashRecoveryTest.java
+deleted file mode 100644
+index b55710f..0000000
+--- a/engine/src/test/java/dev/frierendb/engine/CrashRecoveryTest.java
++++ /dev/null
+@@ -1,358 +0,0 @@
+-package dev.frierendb.engine;
+-
+-import static dev.frierendb.engine.TestDatabases.rows;
+-import static org.junit.jupiter.api.Assertions.assertEquals;
+-import static org.junit.jupiter.api.Assertions.assertFalse;
+-import static org.junit.jupiter.api.Assertions.assertTrue;
+-
+-import dev.frierendb.engine.storage.Recovery;
+-import dev.frierendb.engine.storage.Wal;
+-import java.io.IOException;
+-import java.io.RandomAccessFile;
+-import java.nio.file.Files;
+-import java.nio.file.Path;
+-import java.util.ArrayList;
+-import java.util.List;
+-import java.util.Map;
+-import java.util.Random;
+-import java.util.TreeMap;
+-import java.util.stream.Stream;
+-import org.junit.jupiter.api.AfterEach;
+-import org.junit.jupiter.api.BeforeEach;
+-import org.junit.jupiter.api.Test;
+-import org.junit.jupiter.api.io.TempDir;
+-
+-/**
+- * A crash is simulated by copying the database directory while the database is open and never
+- * closing it: the copy holds exactly the bytes the operating system had been given, with data pages
+- * possibly stale and the log forced up to the last commit.
+- */
+-class CrashRecoveryTest {
+-
+-    private static final String SNAPSHOT = "select id, v, w from t order by id";
+-
+-    @TempDir
+-    Path root;
+-
+-    private Path live;
+-    private Database db;
+-    private int copies;
+-
+-    @BeforeEach
+-    void setUp() throws IOException {
+-        live = Files.createDirectory(root.resolve("live"));
+-    }
+-
+-    @AfterEach
+-    void tearDown() {
+-        if (db != null) {
+-            db.close();
+-        }
+-    }
+-
+-    private void openLive(int bufferPages, long checkpointBytes) {
+-        db = Database.open(live, bufferPages, checkpointBytes);
+-    }
+-
+-    private void createTable(int rowCount) {
+-        db.execute("CREATE TABLE t (id INT NOT NULL, v INT, w INT, s TEXT)");
+-        StringBuilder insert = new StringBuilder("INSERT INTO t VALUES ");
+-        for (int i = 0; i < rowCount; i++) {
+-            insert.append(i == 0 ? "" : ", ").append("(").append(i).append(", ").append(i % 40).append(", 0, '")
+-                    .append("s".repeat(30)).append("')");
+-        }
+-        db.execute(insert.toString());
+-        db.execute("CREATE INDEX idx_v ON t (v)");
+-    }
+-
+-    private Path crash() throws IOException {
+-        Path copy = Files.createDirectory(root.resolve("crash-" + copies++));
+-        try (Stream<Path> files = Files.list(live)) {
+-            for (Path source : files.toList()) {
+-                Files.copy(source, copy.resolve(source.getFileName()));
+-            }
+-        }
+-        return copy;
+-    }
+-
+-    private static void truncate(Path file, long length) throws IOException {
+-        try (RandomAccessFile raf = new RandomAccessFile(file.toFile(), "rw")) {
+-            raf.setLength(length);
+-        }
+-    }
+-
+-    private static List<List<String>> recoveredSnapshot(Path directory, int bufferPages) {
+-        try (Database recovered = Database.open(directory, bufferPages)) {
+-            assertIndexMatchesTable(recovered);
+-            return rows(recovered, SNAPSHOT);
+-        }
+-    }
+-
+-    private static void assertIndexMatchesTable(Database database) {
+-        for (int v = 0; v < 45; v += 4) {
+-            assertEquals(rows(database, "select count(*) from t where v + 0 = " + v),
+-                    rows(database, "select count(*) from t where v = " + v), "v = " + v);
+-        }
+-        assertEquals(rows(database, "select count(*) from t where v + 0 >= 20"),
+-                rows(database, "select count(*) from t where v >= 20"));
+-    }
+-
+-    @Test
+-    void committedStatementsSurviveACrashThatLostTheDataPages() throws IOException {
+-        openLive(256, 1L << 30);
+-        createTable(500);
+-        db.execute("INSERT INTO t VALUES (1000, 5, 1, 'late')");
+-        db.execute("UPDATE t SET w = w + 1 WHERE id < 100");
+-        db.execute("DELETE FROM t WHERE id >= 400 AND id < 450");
+-        List<List<String>> expected = rows(db, SNAPSHOT);
+-        Path crashed = crash();
+-
+-        try (Database recovered = Database.open(crashed, 256)) {
+-            Recovery.Report report = recovered.recoveryReport();
+-            assertTrue(report.didWork());
+-            assertTrue(report.committedTransactions() >= 3, report.toString());
+-            assertEquals(0, report.unfinishedTransactions());
+-            assertEquals(expected, rows(recovered, SNAPSHOT));
+-            assertIndexMatchesTable(recovered);
+-        }
+-    }
+-
+-    @Test
+-    void anOpenTransactionIsUndoneEvenWhenItsPagesWereAlreadyWritten() throws IOException {
+-        openLive(8, 1L << 30);
+-        createTable(600);
+-        List<List<String>> before = rows(db, SNAPSHOT);
+-        db.execute("BEGIN");
+-        db.execute("UPDATE t SET v = v + 1, w = w + 7");
+-        db.execute("DELETE FROM t WHERE id % 3 = 0");
+-        StringBuilder insert = new StringBuilder("INSERT INTO t VALUES ");
+-        for (int i = 0; i < 200; i++) {
+-            insert.append(i == 0 ? "" : ", ").append("(").append(2000 + i).append(", ").append(i % 17)
+-                    .append(", 1, '").append("n".repeat(150)).append("')");
+-        }
+-        db.execute(insert.toString());
+-        Path crashed = crash();
+-
+-        try (Database recovered = Database.open(crashed, 8)) {
+-            Recovery.Report report = recovered.recoveryReport();
+-            assertEquals(1, report.unfinishedTransactions());
+-            assertTrue(report.pagesUndone() > 0, "with a pool of 8 pages, changes were written before commit");
+-            assertEquals(before, rows(recovered, SNAPSHOT));
+-            assertIndexMatchesTable(recovered);
+-        }
+-    }
+-
+-    @Test
+-    void aCommittedTransactionSurvivesEvenIfItsPagesWereStolenAndNeverFlushed() throws IOException {
+-        openLive(8, 1L << 30);
+-        createTable(600);
+-        db.execute("BEGIN");
+-        db.execute("UPDATE t SET w = w + 5");
+-        db.execute("DELETE FROM t WHERE id >= 500");
+-        db.execute("COMMIT");
+-        List<List<String>> expected = rows(db, SNAPSHOT);
+-        Path crashed = crash();
+-
+-        try (Database recovered = Database.open(crashed, 8)) {
+-            assertEquals(expected, rows(recovered, SNAPSHOT));
+-            assertTrue(recovered.recoveryReport().committedTransactions() >= 1);
+-            assertIndexMatchesTable(recovered);
+-        }
+-    }
+-
+-    @Test
+-    void aRecoveredDatabaseIsOrdinaryAndNeedsNoRecoveryTheSecondTime() throws IOException {
+-        openLive(8, 1L << 30);
+-        createTable(300);
+-        db.execute("BEGIN");
+-        db.execute("DELETE FROM t");
+-        Path crashed = crash();
+-
+-        try (Database recovered = Database.open(crashed, 8)) {
+-            assertEquals("300", rows(recovered, "select count(*) from t").get(0).get(0));
+-            recovered.execute("INSERT INTO t VALUES (9999, 1, 1, 'after recovery')");
+-        }
+-        try (Database again = Database.open(crashed, 8)) {
+-            assertFalse(again.recoveryReport().didWork());
+-            assertEquals("301", rows(again, "select count(*) from t").get(0).get(0));
+-            assertIndexMatchesTable(again);
+-        }
+-    }
+-
+-    @Test
+-    void recoveringTwiceInARowGivesTheSameResult() throws IOException {
+-        openLive(8, 1L << 30);
+-        createTable(400);
+-        db.execute("UPDATE t SET w = 3 WHERE id < 200");
+-        db.execute("BEGIN");
+-        db.execute("UPDATE t SET w = 9");
+-        Path crashed = crash();
+-        Path again = Files.createDirectory(root.resolve("again"));
+-        try (Stream<Path> files = Files.list(crashed)) {
+-            for (Path source : files.toList()) {
+-                Files.copy(source, again.resolve(source.getFileName()));
+-            }
+-        }
+-        // Recover by hand twice on the same files: the second pass must find nothing to do.
+-        Recovery.recover(crashed);
+-        Recovery.Report second = Recovery.recover(crashed);
+-        assertFalse(second.didWork());
+-        assertEquals(recoveredSnapshot(again, 8), recoveredSnapshot(crashed, 8));
+-    }
+-
+-    @Test
+-    void theLogIsCheckpointedSoLongRunsDoNotNeedAnUnboundedLog() throws IOException {
+-        openLive(16, 50_000);
+-        createTable(200);
+-        for (int i = 0; i < 300; i++) {
+-            db.execute("INSERT INTO t VALUES (" + (5000 + i) + ", " + (i % 40) + ", 0, 'x')");
+-        }
+-        assertTrue(db.logSize() < 50_000 + 20_000, "log size " + db.logSize());
+-        List<List<String>> expected = rows(db, SNAPSHOT);
+-        assertEquals(500, expected.size());
+-        assertEquals(expected, recoveredSnapshot(crash(), 16));
+-    }
+-
+-    @Test
+-    void everyWayTheLogCanBeCutLeavesAllOrNothingOfTheTransaction() throws IOException {
+-        openLive(256, 1L << 30);
+-        createTable(600);
+-        db.close();
+-        openLive(256, 1L << 30); // a clean start: empty log, data files fully written
+-        List<List<String>> before = rows(db, SNAPSHOT);
+-
+-        db.execute("BEGIN");
+-        db.execute("UPDATE t SET w = w + 1 WHERE id < 300");
+-        db.execute("UPDATE t SET w = w + 10 WHERE id >= 300");
+-        db.execute("COMMIT");
+-        List<List<String>> after = rows(db, SNAPSHOT);
+-        assertFalse(before.equals(after));
+-
+-        Path crashed = crash();
+-        Path log = crashed.resolve(Wal.FILE_NAME);
+-        Wal.Contents full = Wal.read(log);
+-        assertTrue(full.records().stream().noneMatch(r -> r.type() == Wal.Type.UPDATE && r.before() == null),
+-                "this scenario must not grow files, or a short log would be paired with a grown data file");
+-        assertEquals(Wal.Type.COMMIT, full.records().get(full.records().size() - 1).type());
+-        long length = Files.size(log);
+-        assertEquals(length, full.validBytes());
+-
+-        List<Long> cuts = new ArrayList<>(List.of(0L, 3L, 8L, 9L, length - 1, length - 2, length - 8, length));
+-        for (long cut = 40; cut < length; cut += 251) {
+-            cuts.add(cut);
+-        }
+-        for (long cut : cuts) {
+-            Path attempt = Files.createDirectory(root.resolve("cut-" + cut));
+-            try (Stream<Path> files = Files.list(crashed)) {
+-                for (Path source : files.toList()) {
+-                    Files.copy(source, attempt.resolve(source.getFileName()));
+-                }
+-            }
+-            truncate(attempt.resolve(Wal.FILE_NAME), cut);
+-            List<List<String>> got = recoveredSnapshot(attempt, 256);
+-            assertEquals(cut == length ? after : before, got, "log cut at " + cut + " of " + length);
+-        }
+-    }
+-
+-    /**
+-     * Random transactions on a tiny buffer pool, crashing at random moments. After each crash the
+-     * recovered database must equal the state after the last commit, as tracked by a plain map.
+-     */
+-    @Test
+-    void randomWorkloadsRecoverToTheLastCommittedState() throws IOException {
+-        for (long seed = 1; seed <= 3; seed++) {
+-            Path dir = Files.createDirectory(root.resolve("random-" + seed));
+-            Random random = new Random(seed);
+-            Map<Integer, int[]> committed = new TreeMap<>();
+-            try (Database database = Database.open(dir, 8, 40_000)) {
+-                database.execute("CREATE TABLE t (id INT NOT NULL, v INT, w INT, s TEXT)");
+-                database.execute("CREATE INDEX idx_v ON t (v)");
+-                int nextId = 0;
+-                for (int step = 0; step < 40; step++) {
+-                    boolean explicit = random.nextBoolean();
+-                    Map<Integer, int[]> working = copy(committed);
+-                    if (explicit) {
+-                        database.execute("BEGIN");
+-                    }
+-                    int statements = explicit ? 1 + random.nextInt(4) : 1;
+-                    for (int k = 0; k < statements; k++) {
+-                        nextId = randomStatement(database, working, random, nextId);
+-                    }
+-                    boolean crashHere = random.nextInt(4) == 0;
+-                    if (explicit && crashHere) {
+-                        // crash with the transaction still open: only `committed` may survive
+-                        verifyCrash(dir, committed, seed, step);
+-                    }
+-                    if (explicit) {
+-                        if (random.nextInt(3) == 0) {
+-                            database.execute("ROLLBACK");
+-                        } else {
+-                            database.execute("COMMIT");
+-                            committed = working;
+-                        }
+-                    } else {
+-                        committed = working;
+-                    }
+-                    if (!explicit && crashHere || explicit && random.nextInt(5) == 0) {
+-                        verifyCrash(dir, committed, seed, step);
+-                    }
+-                }
+-            }
+-        }
+-    }
+-
+-    private int randomStatement(Database database, Map<Integer, int[]> state, Random random, int nextId) {
+-        switch (random.nextInt(4)) {
+-            case 0, 1 -> {
+-                int count = 1 + random.nextInt(25);
+-                StringBuilder sql = new StringBuilder("INSERT INTO t VALUES ");
+-                for (int i = 0; i < count; i++) {
+-                    int v = random.nextInt(40);
+-                    int pad = 20 + random.nextInt(200);
+-                    sql.append(i == 0 ? "" : ", ").append("(").append(nextId).append(", ").append(v).append(", 0, '")
+-                            .append("q".repeat(pad)).append("')");
+-                    state.put(nextId, new int[] {v, 0});
+-                    nextId++;
+-                }
+-                database.execute(sql.toString());
+-            }
+-            case 2 -> {
+-                int low = random.nextInt(Math.max(1, nextId));
+-                int high = low + random.nextInt(60);
+-                database.execute("UPDATE t SET v = v + 1, w = w + 2 WHERE id >= " + low + " AND id < " + high);
+-                for (Map.Entry<Integer, int[]> e : state.entrySet()) {
+-                    if (e.getKey() >= low && e.getKey() < high) {
+-                        e.getValue()[0]++;
+-                        e.getValue()[1] += 2;
+-                    }
+-                }
+-            }
+-            default -> {
+-                int low = random.nextInt(Math.max(1, nextId));
+-                int high = low + random.nextInt(40);
+-                database.execute("DELETE FROM t WHERE id >= " + low + " AND id < " + high);
+-                state.keySet().removeIf(id -> id >= low && id < high);
+-            }
+-        }
+-        return nextId;
+-    }
+-
+-    private void verifyCrash(Path dir, Map<Integer, int[]> expected, long seed, int step)
+-            throws IOException {
+-        Path copy = Files.createDirectory(root.resolve("random-crash-" + seed + "-" + step + "-" + copies++));
+-        try (Stream<Path> files = Files.list(dir)) {
+-            for (Path source : files.toList()) {
+-                Files.copy(source, copy.resolve(source.getFileName()));
+-            }
+-        }
+-        List<List<String>> want = new ArrayList<>();
+-        expected.forEach((id, vw) -> want.add(List.of(String.valueOf(id), String.valueOf(vw[0]), String.valueOf(vw[1]))));
+-        assertEquals(want, recoveredSnapshot(copy, 8), "seed " + seed + " step " + step);
+-    }
+-
+-    private static Map<Integer, int[]> copy(Map<Integer, int[]> source) {
+-        Map<Integer, int[]> result = new TreeMap<>();
+-        source.forEach((k, v) -> result.put(k, v.clone()));
+-        return result;
+-    }
+-}
+diff --git a/engine/src/test/java/dev/frierendb/engine/storage/RecoveryTest.java b/engine/src/test/java/dev/frierendb/engine/storage/RecoveryTest.java
+deleted file mode 100644
+index 0a9be6b..0000000
+--- a/engine/src/test/java/dev/frierendb/engine/storage/RecoveryTest.java
++++ /dev/null
+@@ -1,293 +0,0 @@
+-package dev.frierendb.engine.storage;
+-
+-import static org.junit.jupiter.api.Assertions.assertEquals;
+-import static org.junit.jupiter.api.Assertions.assertFalse;
+-import static org.junit.jupiter.api.Assertions.assertThrows;
+-import static org.junit.jupiter.api.Assertions.assertTrue;
+-
+-import java.io.IOException;
+-import java.nio.file.Files;
+-import java.nio.file.Path;
+-import java.util.Arrays;
+-import java.util.List;
+-import java.util.stream.Stream;
+-import org.junit.jupiter.api.AfterEach;
+-import org.junit.jupiter.api.BeforeEach;
+-import org.junit.jupiter.api.Test;
+-import org.junit.jupiter.api.io.TempDir;
+-
+-class RecoveryTest {
+-
+-    @TempDir
+-    Path root;
+-
+-    private Path live;
+-    private PageFile file;
+-    private Wal wal;
+-
+-    @BeforeEach
+-    void setUp() throws IOException {
+-        live = Files.createDirectory(root.resolve("live"));
+-        file = PageFile.open(live.resolve("t.pages"));
+-        wal = Wal.open(live.resolve(Wal.FILE_NAME));
+-    }
+-
+-    @AfterEach
+-    void tearDown() {
+-        file.close();
+-        wal.close();
+-    }
+-
+-    private BufferPool pool(int capacity) {
+-        BufferPool pool = new BufferPool(capacity);
+-        pool.attachWal(wal);
+-        return pool;
+-    }
+-
+-    private void seed(BufferPool pool, int count, int base) {
+-        for (int i = 0; i < count; i++) {
+-            try (BufferPool.Frame frame = pool.allocate(file)) {
+-                frame.data()[0] = (byte) (base + i);
+-                frame.markDirty();
+-            }
+-        }
+-        pool.checkpoint();
+-    }
+-
+-    private static void set(BufferPool pool, PageFile file, int pageId, int value) {
+-        try (BufferPool.Frame frame = pool.fetch(file, pageId)) {
+-            frame.data()[0] = (byte) value;
+-            frame.markDirty();
+-        }
+-    }
+-
+-    /** Copies the files as they are right now, without closing anything: the state a crash would leave. */
+-    private Path crash(String name) throws IOException {
+-        Path copy = Files.createDirectory(root.resolve(name));
+-        try (Stream<Path> files = Files.list(live)) {
+-            for (Path source : files.toList()) {
+-                Files.copy(source, copy.resolve(source.getFileName()));
+-            }
+-        }
+-        return copy;
+-    }
+-
+-    private static List<Integer> firstBytes(Path pageFile) {
+-        try (PageFile reopened = PageFile.open(pageFile)) {
+-            return java.util.stream.IntStream.range(0, reopened.pageCount())
+-                    .mapToObj(i -> (int) reopened.read(i)[0]).toList();
+-        }
+-    }
+-
+-    @Test
+-    void aMissingOrEmptyLogNeedsNoRecovery() throws IOException {
+-        Path empty = Files.createDirectory(root.resolve("empty"));
+-        assertFalse(Recovery.recover(empty).didWork());
+-        Files.createFile(empty.resolve("t.pages"));
+-        assertFalse(Recovery.recover(empty).didWork());
+-        assertFalse(Recovery.recover(live).didWork());
+-    }
+-
+-    @Test
+-    void aCommittedTransactionThatNeverReachedTheDataFilesIsRedone() throws IOException {
+-        BufferPool pool = pool(8);
+-        seed(pool, 3, 1);
+-        pool.begin();
+-        set(pool, file, 0, 50);
+-        set(pool, file, 2, 52);
+-        pool.commit();
+-        Path crashed = crash("crashed");
+-        assertEquals(List.of(1, 2, 3), firstBytes(crashed.resolve("t.pages")), "the data file is stale");
+-        Recovery.Report report = Recovery.recover(crashed);
+-        assertEquals(1, report.committedTransactions());
+-        assertEquals(0, report.unfinishedTransactions());
+-        assertEquals(2, report.pagesRedone());
+-        assertEquals(List.of(50, 2, 52), firstBytes(crashed.resolve("t.pages")));
+-        assertEquals(8, Files.size(crashed.resolve(Wal.FILE_NAME)), "the log is emptied");
+-    }
+-
+-    @Test
+-    void anUnfinishedTransactionWhosePagesWereEvictedIsUndone() throws IOException {
+-        BufferPool pool = pool(2);
+-        seed(pool, 6, 1);
+-        pool.begin();
+-        for (int i = 0; i < 6; i++) {
+-            set(pool, file, i, 100 + i);
+-        }
+-        try (BufferPool.Frame frame = pool.allocate(file)) {
+-            frame.data()[0] = 77;
+-            frame.markDirty();
+-        }
+-        Path crashed = crash("crashed");
+-        List<Integer> before = firstBytes(crashed.resolve("t.pages"));
+-        assertTrue(before.stream().anyMatch(v -> v >= 100), "uncommitted changes did reach the data file: " + before);
+-        Recovery.Report report = Recovery.recover(crashed);
+-        assertEquals(0, report.committedTransactions());
+-        assertEquals(1, report.unfinishedTransactions());
+-        assertEquals(List.of(1, 2, 3, 4, 5, 6), firstBytes(crashed.resolve("t.pages")),
+-                "original values are back and the allocated page is gone");
+-    }
+-
+-    @Test
+-    void anAbortedTransactionIsSkippedWhileALaterCommittedOneIsRedone() throws IOException {
+-        BufferPool pool = pool(8);
+-        seed(pool, 3, 1);
+-        pool.begin();
+-        set(pool, file, 0, 90);
+-        set(pool, file, 1, 91);
+-        pool.rollback();
+-        pool.begin();
+-        set(pool, file, 1, 60);
+-        pool.commit();
+-        Path crashed = crash("crashed");
+-        Recovery.Report report = Recovery.recover(crashed);
+-        assertEquals(1, report.committedTransactions());
+-        assertEquals(0, report.unfinishedTransactions());
+-        assertEquals(List.of(1, 60, 3), firstBytes(crashed.resolve("t.pages")));
+-    }
+-
+-    @Test
+-    void committedTransactionsAreReplayedInLogOrder() throws IOException {
+-        BufferPool pool = pool(8);
+-        seed(pool, 1, 1);
+-        for (int v : new int[] {10, 20, 30}) {
+-            pool.begin();
+-            set(pool, file, 0, v);
+-            pool.commit();
+-        }
+-        Path crashed = crash("crashed");
+-        assertEquals(3, Recovery.recover(crashed).committedTransactions());
+-        assertEquals(List.of(30), firstBytes(crashed.resolve("t.pages")));
+-    }
+-
+-    @Test
+-    void everyPossibleCutOfTheLogLeavesTheTransactionAllOrNothing() throws IOException {
+-        BufferPool pool = pool(16);
+-        seed(pool, 4, 1);
+-        // The data file as it was before the transaction began: four pages.
+-        Path beforeGrowth = Files.copy(live.resolve("t.pages"), root.resolve("t.before"));
+-        pool.begin();
+-        for (int i = 0; i < 4; i++) {
+-            set(pool, file, i, 40 + i);
+-        }
+-        try (BufferPool.Frame frame = pool.allocate(file)) {
+-            frame.data()[0] = 99;
+-            frame.markDirty();
+-        }
+-        pool.commit();
+-        byte[] log = Files.readAllBytes(live.resolve(Wal.FILE_NAME));
+-        // The first record is the logged page allocation. It was forced before the file grew, so a
+-        // crash can only have happened with at least that much of the log on disk once the file had grown.
+-        int firstRecordEnd = 8 + 8 + java.nio.ByteBuffer.wrap(log).getInt(8);
+-        List<Integer> original = List.of(1, 2, 3, 4);
+-        List<Integer> committed = List.of(40, 41, 42, 43, 99);
+-
+-        // Cut at every record boundary and at a few places inside every record: just after the
+-        // frame header, in the middle of the payload, and one byte short of the end.
+-        java.util.TreeSet<Integer> cuts = new java.util.TreeSet<>(List.of(0, 3, 7, 8, 9, 15));
+-        int offset = 8;
+-        while (offset < log.length) {
+-            int payload = java.nio.ByteBuffer.wrap(log).getInt(offset);
+-            int end = offset + 8 + payload;
+-            cuts.addAll(List.of(offset, offset + 1, offset + 8, offset + 8 + payload / 2, end - 1, end));
+-            offset = end;
+-        }
+-        assertTrue(cuts.size() > 30, "expected many cut points, got " + cuts.size());
+-        for (int length : cuts) {
+-            Path copy = Files.createDirectory(root.resolve("cut" + length));
+-            Path source = length < firstRecordEnd ? beforeGrowth : live.resolve("t.pages");
+-            Files.copy(source, copy.resolve("t.pages"));
+-            Files.write(copy.resolve(Wal.FILE_NAME), Arrays.copyOf(log, length));
+-            Recovery.recover(copy);
+-            List<Integer> expected = length >= log.length ? committed : original;
+-            assertEquals(expected, firstBytes(copy.resolve("t.pages")),
+-                    "log cut to " + length + " of " + log.length);
+-        }
+-    }
+-
+-    @Test
+-    void recoveryTwiceIsTheSameAsOnce() throws IOException {
+-        BufferPool pool = pool(8);
+-        seed(pool, 2, 1);
+-        pool.begin();
+-        set(pool, file, 1, 55);
+-        pool.commit();
+-        Path crashed = crash("crashed");
+-        Recovery.recover(crashed);
+-        List<Integer> once = firstBytes(crashed.resolve("t.pages"));
+-        Recovery.Report second = Recovery.recover(crashed);
+-        assertFalse(second.didWork());
+-        assertEquals(once, firstBytes(crashed.resolve("t.pages")));
+-    }
+-
+-    @Test
+-    void crashingDuringRecoveryIsRepairedByRunningItAgain() throws IOException {
+-        BufferPool pool = pool(2);
+-        seed(pool, 4, 1);
+-        pool.begin();
+-        for (int i = 0; i < 4; i++) {
+-            set(pool, file, i, 70 + i);
+-        }
+-        Path crashed = crash("crashed");
+-        // A first recovery that is interrupted leaves some pages restored and the log untouched.
+-        Path partial = Files.createDirectory(root.resolve("partial"));
+-        Files.copy(crashed.resolve(Wal.FILE_NAME), partial.resolve(Wal.FILE_NAME));
+-        Files.copy(crashed.resolve("t.pages"), partial.resolve("t.pages"));
+-        try (PageFile f = PageFile.open(partial.resolve("t.pages"))) {
+-            byte[] page = f.read(0);
+-            page[0] = 1;
+-            f.write(0, page);
+-        }
+-        Recovery.recover(partial);
+-        assertEquals(List.of(1, 2, 3, 4), firstBytes(partial.resolve("t.pages")));
+-    }
+-
+-    @Test
+-    void recordsForFilesThatNoLongerExistAreSkippedAndForeignLogsRefused() throws IOException {
+-        BufferPool pool = pool(8);
+-        seed(pool, 1, 1);
+-        pool.begin();
+-        set(pool, file, 0, 9);
+-        pool.commit();
+-        Path crashed = crash("crashed");
+-        Files.delete(crashed.resolve("t.pages"));
+-        assertEquals(1, Recovery.recover(crashed).committedTransactions());
+-        assertFalse(Files.exists(crashed.resolve("t.pages")), "recovery does not resurrect a deleted file");
+-
+-        Path foreign = Files.createDirectory(root.resolve("foreign"));
+-        Files.write(foreign.resolve(Wal.FILE_NAME), new byte[100]);
+-        assertThrows(StorageException.class, () -> Recovery.recover(foreign));
+-    }
+-
+-    @Test
+-    void aLogNamingAFileOutsideTheDirectoryIsRefusedAndTouchesNothing() throws IOException {
+-        Path inner = Files.createDirectory(root.resolve("inner"));
+-        Path outside = root.resolve("escape.pages");
+-        byte[] page = new byte[PageFile.PAGE_SIZE];
+-        try (Wal log = Wal.open(inner.resolve(Wal.FILE_NAME))) {
+-            log.append(Wal.LogRecord.update(1, "../escape.pages", 0, page, page));
+-            log.append(Wal.LogRecord.commit(1));
+-            log.force();
+-        }
+-        assertThrows(StorageException.class, () -> Recovery.recover(inner));
+-        assertFalse(Files.exists(outside), "nothing was created outside the database directory");
+-    }
+-
+-    @Test
+-    void aTornTailAfterTheLastCommitIsReportedAndIgnored() throws IOException {
+-        BufferPool pool = pool(8);
+-        seed(pool, 1, 1);
+-        pool.begin();
+-        set(pool, file, 0, 9);
+-        pool.commit();
+-        Path crashed = crash("crashed");
+-        Path log = crashed.resolve(Wal.FILE_NAME);
+-        byte[] bytes = Files.readAllBytes(log);
+-        byte[] withGarbage = Arrays.copyOf(bytes, bytes.length + 5);
+-        withGarbage[bytes.length] = 1;
+-        Files.write(log, withGarbage);
+-        Recovery.Report report = Recovery.recover(crashed);
+-        assertTrue(report.tornLogTail());
+-        assertEquals(List.of(9), firstBytes(crashed.resolve("t.pages")));
+-    }
+-}

@@ -1,0 +1,13 @@
+diff --git a/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java b/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java
+index bfda137..f15f80e 100644
+--- a/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java
++++ b/engine/src/main/java/dev/frierendb/engine/storage/Recovery.java
+@@ -112,7 +112,7 @@ public final class Recovery {
+         if (existing != null) {
+             return existing;
+         }
+-        if (!name.equals(Path.of(name).getFileName().toString())) {
++        if (name.isEmpty()) {
+             throw new StorageException("Write-ahead log names a file outside the database directory: " + name);
+         }
+         Path path = dir.resolve(name);
